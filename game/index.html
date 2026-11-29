@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tide &amp; Tail: Harbour Clash — a two-player fighting game</title>
+<style>
+  html, body { margin: 0; padding: 0; background: #0c0a1c; height: 100%; }
+  body { display: flex; flex-direction: column; align-items: center; justify-content: center;
+         font-family: Arial, Helvetica, sans-serif; color: #f5f0ff; }
+  #wrap { width: min(1280px, 100vw); }
+  canvas { display: block; width: 100%; height: auto; background: #141a3d;
+           image-rendering: auto; cursor: pointer; }
+  #help { max-width: 1280px; padding: 10px 14px 18px; font-size: 14px; line-height: 1.5; color: #b9b3d6; }
+  #help b { color: #f5f0ff; }
+  #help .p1 { color: #ff7a1a; } #help .p2 { color: #c77dff; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="game" width="1280" height="800"></canvas>
+</div>
+<div id="help">
+  <b>TIDE &amp; TAIL: HARBOUR CLASH</b> — a two-player fighting game on a dusk neon harbour.
+  Best of 3 rounds, 99 seconds a round. Fill your meter to unleash your special.
+  <span class="p1"><b>P1 BRINE</b> (crane-operator): A/D move · W jump · S crouch/block · F light jab · G heavy hook · H Harbour Dash.</span>
+  <span class="p2"><b>P2 SABLE</b> (shadow-cat fencer): ←/→ move · ↑ jump · ↓ crouch/block · , light flick · . heavy slash · / Moon Pounce.</span>
+  Hold AWAY from your opponent to block (blocked hits still chip you). Enter / click to confirm, R rematch, Esc title.
+</div>
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>
