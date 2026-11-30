@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tide &amp; Tail: Harbour Clash — 2P Fighting</title>
+<style>
+  html, body { margin: 0; padding: 0; background: #0d0918; color: #cfc4ea;
+    font-family: Arial, Helvetica, sans-serif; }
+  body { display: flex; flex-direction: column; align-items: center; min-height: 100vh; }
+  #wrap { width: min(1280px, 100vw); }
+  canvas { display: block; width: 100%; height: auto; background: #221a4a; }
+  footer { box-sizing: border-box; width: 100%; padding: 8px 14px 14px;
+    font-size: 13.5px; line-height: 1.55; text-align: center; }
+  footer b { color: #ffd54a; }
+  .p1 { color: #2fd3b8; } .p2 { color: #c9a6ff; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="game" width="1280" height="800"></canvas>
+  <footer>
+    <span class="p1"><b>P1 BRINE</b>: A/D move · W jump · S crouch/block · F light · G heavy · H special</span>
+    &nbsp;|&nbsp;
+    <span class="p2"><b>P2 SABLE</b>: ←/→ move · ↑ jump · ↓ crouch/block · , light · . heavy · / special</span><br>
+    Hold AWAY from your opponent to block. Double-tap a direction to dash. Full gold SUPER meter unlocks your special.
+    Enter: 2P Versus · 2: VS CPU · R: rematch · Esc: title · M: mute
+  </footer>
+</div>
+<script type="module" src="src/main.js"></script>
+</body>
+</html>
