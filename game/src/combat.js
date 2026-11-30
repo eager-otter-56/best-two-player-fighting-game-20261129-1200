@@ -1,125 +1,92 @@
-// Hit resolution and fight effects: attack boxes against body boxes,
-// blocks and chip damage, projectiles, hit sparks, hitstop and screen shake.
+// combat.js — hit resolution, blocking/chip, projectiles, combo & counter tracking, effect spawning.
 
-export class Effects {
-  constructor() {
-    this.particles = [];
-    this.projectiles = [];
-    this.hitstop = 0;
-    this.shake = 0;
-  }
+import { FLOOR_Y, CHIP } from './config.js';
 
-  reset() {
-    this.particles = [];
-    this.projectiles = [];
-    this.hitstop = 0;
-    this.shake = 0;
-  }
-
-  sparks(x, y, color, count, power) {
-    for (let i = 0; i < count; i++) {
-      const a = Math.random() * Math.PI * 2;
-      const sp = (0.3 + Math.random() * 0.7) * power;
-      this.particles.push({
-        x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 1.2,
-        life: 14 + Math.random() * 12, maxLife: 26,
-        size: 3 + Math.random() * 6, color,
-      });
-    }
-  }
-
-  fireProjectile(owner) {
-    const mv = owner.def.moves.special;
-    this.projectiles.push({
-      x: owner.frontX + owner.facing * 12,
-      y: owner.y - owner.def.height * 0.62,
-      vx: owner.facing * mv.projectileSpeed,
-      owner, move: mv, life: 200,
-    });
-  }
-
-  update() {
-    for (const p of this.particles) {
-      p.x += p.vx; p.y += p.vy; p.vy += 0.32; p.life--;
-    }
-    this.particles = this.particles.filter((p) => p.life > 0);
-    if (this.shake > 0) this.shake *= 0.82;
-    if (this.shake < 0.15) this.shake = 0;
-  }
+function heightCompatible(atk, vic) {
+  if (atk.grounded && vic.grounded) return true;
+  return Math.abs(atk.y - vic.y) < 150;
 }
 
-function boxesOverlap(a, b) {
-  return a.x0 < b.x1 && a.x1 > b.x0 && a.y0 < b.y1 && a.y1 > b.y0;
+function tryHit(game, atk, vic, kind, move, dmgScale = 1) {
+  if (atk.moveHitDone) return;
+  const dx = (vic.x - atk.x) * atk.facing;
+  if (dx <= 0 || dx > move.range + vic.def.halfWidth + 18) return;
+  if (!heightCompatible(atk, vic)) return;
+  atk.moveHitDone = true;
+  landHit(game, atk, vic, kind, move, dmgScale, vic.x - atk.facing * vic.def.halfWidth * 0.4, Math.min(atk.y, vic.y) - 190);
 }
 
-// Resolve one fighter's attack against the other. Returns an event string
-// ('hit' | 'block' | 'specialHit' | 'specialBlock') or null.
-export function resolveAttack(attacker, defender, fx) {
-  if (defender.state === 'ko') return null;
+export function landHit(game, atk, vic, kind, move, dmgScale, contactX, contactY) {
+  const sfx = game.sfx;
+  const blocked = vic.blocking && vic.grounded && vic.state !== 'attack' && vic.state !== 'hit';
+  const heavy = kind === 'heavy' || kind === 'special';
+  game.hitstop = Math.max(game.hitstop, move.hitstop);
+  game.shake = Math.max(game.shake, heavy ? 7 : 3);
 
-  // Projectile specials travel on their own timeline.
-  if (attacker.state === 'attack' && attacker.attack && attacker.attack.key === 'special') {
-    const mv = attacker.attack.move;
-    if (!attacker.attack.fired && attacker.attack.t === mv.startup) {
-      attacker.attack.fired = true;
-      fx.fireProjectile(attacker);
-      return 'specialCast';
-    }
-  }
-
-  const box = attacker.attackBox();
-  if (!box || attacker.attack.hasHit) return null;
-  if (!boxesOverlap(box, defender.bodyBox())) return null;
-
-  attacker.attack.hasHit = true;
-  const blocked = !!defender.blocking && defender.grounded;
-  const hitX = defender.x - defender.facing * (defender.def.width / 2);
-  const hitY = defender.y - defender.def.height * 0.62;
-  finishHit(attacker, defender, box.move, blocked, fx, hitX, hitY);
-  return blocked ? 'block' : 'hit';
-}
-
-// Projectiles are tested separately so they can fly past a spent attack.
-export function resolveProjectiles(fx, fighters) {
-  const events = [];
-  for (const pr of fx.projectiles) {
-    pr.x += pr.vx;
-    pr.life--;
-    const target = fighters.find((f) => f !== pr.owner);
-    if (target && target.state !== 'ko') {
-      const b = target.bodyBox();
-      if (pr.x > b.x0 - 8 && pr.x < b.x1 + 8 && pr.y > b.y0 && pr.y < b.y1) {
-        const blocked = !!target.blocking && target.grounded;
-        finishHit(pr.owner, target, pr.move, blocked, fx, pr.x, pr.y);
-        events.push(blocked ? 'specialBlock' : 'specialHit');
-        pr.life = 0;
-      }
-    }
-    // Opposing projectiles cancel in a flash.
-    for (const other of fx.projectiles) {
-      if (other !== pr && other.life > 0 && Math.abs(other.x - pr.x) < 16) {
-        fx.sparks(pr.x, pr.y, '#ffffff', 12, 6);
-        pr.life = 0; other.life = 0;
-      }
-    }
-  }
-  fx.projectiles = fx.projectiles.filter((p) => p.life > 0 && p.x > -40 && p.x < 1320);
-  return events;
-}
-
-function finishHit(attacker, defender, move, blocked, fx, hitX, hitY) {
-  defender.takeHit(move, attacker.facing, blocked);
-  attacker.meter = Math.min(100, attacker.meter + move.meter);
-  defender.meter = Math.min(100, defender.meter + (blocked ? 3 : 6));
-  fx.hitstop = blocked ? 3 : move.hitstop;
-  fx.shake = blocked ? 3 : (move.damage >= 13 ? 11 : move.damage >= 10 ? 8 : 5);
   if (blocked) {
-    fx.sparks(hitX, hitY, '#57b6ff', 12, 7);
-  } else if (move.damage >= 15) {
-    fx.sparks(hitX, hitY, '#ffb347', 24, 11);
-    fx.sparks(hitX, hitY, '#ff7d1c', 14, 8);
-  } else {
-    fx.sparks(hitX, hitY, '#ffb347', 16, 8);
-    fx.sparks(hitX, hitY, '#ffe9a8', 8, 6);
+    const chip = CHIP[kind] ?? 1;
+    vic.hp = Math.max(1, vic.hp - chip);
+    vic.state = 'blockstun';
+    vic.stateT = 0;
+    vic.vx = atk.facing * move.push * 0.45;
+    vic.meter = Math.min(100, vic.meter + 4);
+    game.spawnBlockSpark(contactX, contactY);
+    sfx.block();
+    return;
   }
+
+  const counter = vic.state === 'attack' && vic.movePhase() === 'startup';
+  const dmg = Math.round(move.damage * dmgScale * (counter ? 1.25 : 1));
+  vic.hp = Math.max(0, vic.hp - dmg);
+  vic.ghostDelay = 26;
+  vic.state = 'hit';
+  vic.stateT = 0;
+  vic.stunDur = heavy ? 17 : 11;
+  vic.flashT = 5;
+  vic.vx = atk.facing * move.push;
+  vic.combo = 0;
+  vic.comboDamage = 0;
+  vic.comboT = 0;
+
+  atk.meter = Math.min(100, atk.meter + move.meterGain);
+  vic.meter = Math.min(100, vic.meter + dmg * 0.55);
+  atk.combo += 1;
+  atk.comboDamage += dmg;
+  atk.comboT = 95;
+
+  game.spawnHitFX(contactX, contactY, atk.def.colors.accent, heavy);
+  game.spawnDamageNumber(contactX, contactY - 46, dmg, counter);
+  if (heavy) game.spawnSlashArc(atk, kind);
+  if (counter) game.addCallout('COUNTER!', '#ffd54a');
+  sfx.hit(heavy);
+
+  if (vic.hp <= 0) game.onKO(vic, atk);
+}
+
+export function updateCombat(game) {
+  const [a, b] = game.fighters;
+  for (const [atk, vic] of [[a, b], [b, a]]) {
+    if (atk.state === 'attack' && atk.moveKind !== 'special' && atk.movePhase() === 'active') {
+      tryHit(game, atk, vic, atk.moveKind, atk.move);
+    }
+  }
+  // Projectiles.
+  for (let i = game.projectiles.length - 1; i >= 0; i--) {
+    const pr = game.projectiles[i];
+    pr.x += pr.vx;
+    pr.trail.push({ x: pr.x, y: pr.y, t: 0 });
+    if (pr.trail.length > 9) pr.trail.shift();
+    for (const tr of pr.trail) tr.t++;
+    const vic = game.fighters[1 - pr.ownerIdx];
+    const dx = (vic.x - pr.x) * Math.sign(pr.vx);
+    const dy = Math.abs((vic.y - 180) - pr.y);
+    if (dx > -10 && dx < vic.def.halfWidth + 26 && dy < 210) {
+      game.projectiles.splice(i, 1);
+      const atk = game.fighters[pr.ownerIdx];
+      landHit(game, atk, vic, 'special', atk.def.moves.special, 1, pr.x, pr.y);
+      continue;
+    }
+    if (pr.x < -60 || pr.x > 1340) game.projectiles.splice(i, 1);
+  }
+  void FLOOR_Y;
 }

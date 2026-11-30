@@ -1,73 +1,60 @@
 # Tide & Tail: Harbour Clash
 
-[![Competition](https://make.fun/badge/best-two-player-fighting-game-20261129-1200.svg)](https://make.fun/bounty/best-two-player-fighting-game-20261129-1200)
-[![Rank](https://make.fun/badge/best-two-player-fighting-game-20261129-1200/eager-otter-56/best-two-player-fighting-game-20261129-1200/rank.svg)](https://make.fun/bounty/best-two-player-fighting-game-20261129-1200)
-[![Reward](https://make.fun/badge/best-two-player-fighting-game-20261129-1200/eager-otter-56/best-two-player-fighting-game-20261129-1200/reward.svg)](https://make.fun/bounty/best-two-player-fighting-game-20261129-1200)
+![make.fun bounty](https://make.fun/badge/best-two-player-fighting-game-20261129-1200.svg)
+![rank](https://make.fun/badge/best-two-player-fighting-game-20261129-1200/eager-otter-56/best-two-player-fighting-game-20261129-1200/rank.svg)
+![reward](https://make.fun/badge/best-two-player-fighting-game-20261129-1200/eager-otter-56/best-two-player-fighting-game-20261129-1200/reward.svg)
 
-An original two-player fighting game for the make.fun bounty
-[Make the best two-player fighting game](https://make.fun/bounty/best-two-player-fighting-game-20261129-1200).
+Bounty: https://make.fun/bounty/best-two-player-fighting-game-20261129-1200
 
-On a lantern-lit harbour dock at dusk, **BRINE** — a stocky crane-operator
-with a crane hook for a right arm, short reach and heavy hits — faces
-**SABLE** — a tall, lanky shadow-cat fencer with a slim foil, long reach
-and quick feet. Built for tempo: fast walk speeds, a double-tap **dash**
-with afterimages, and attacks that **lunge** forward as they swing, so a
-fight is always closing, clashing and bursting — never two fighters
-waving at the air from opposite ends of the dock.
+An original two-player fighting game on a dusk neon harbour. **BRINE**, a stocky
+crane-operator brawler with a crane-hook gauntlet, faces **SABLE**, a tall shadow-cat
+fencer with a glowing energy foil. Cel-outlined fighters, sweeping slash arcs, impact
+bursts, floating damage numbers, hit counters and COUNTER! callouts — best of 3 rounds,
+99 seconds, in 2P Versus or against the CPU.
 
 ## How to play
 
-Open `game/index.html` from any static file server in desktop Chrome.
-No build step, no network requests — plain ES modules and WebAudio synth
-sound effects.
+Open `game/index.html` in a desktop browser (or serve `game/` statically). Click
+**2P VERSUS** or **VS CPU** on the title screen, or press Enter / 2.
 
-| Action | Player 1 — BRINE | Player 2 — SABLE |
+| Action | P1 — BRINE | P2 — SABLE |
 | --- | --- | --- |
 | Move | A / D | ← / → |
 | Jump | W | ↑ |
 | Crouch / block | S | ↓ |
-| Light attack | F | , (comma) |
-| Heavy attack | G | . (period) |
-| Special (full meter) | H | / (slash) |
+| Light attack | F | , |
+| Heavy attack | G | . |
+| Special (full SUPER meter) | H | / |
 | Dash | double-tap A or D | double-tap ← or → |
 
-Enter starts 2P Versus, `2` starts VS CPU, R rematches, Esc returns to
-the title screen, M mutes. Mode buttons on the title screen are clickable
-with the mouse.
+Also: Enter start · R rematch · Esc title · M mute.
 
-## The fight
+## Systems
 
-- Best of 3 rounds, 99 seconds each, round-win pips beside the timer.
-- Hold **away** from your opponent (or hold block) to block: blocked hits
-  deal chip damage (light 1, heavy 2) and burst in blue sparks.
-- Every move has its own reach, damage, startup and recovery — BRINE's
-  Crane Hook hits for 13 but leaves him open; SABLE's Tail Flick is weak
-  and fast and lunges in from further out.
-- Hits freeze the action for a few frames (hitstop), shake the screen and
-  throw big orange sparks; the loser of each exchange flashes white and
-  their health bar drains through a delayed white **ghost bar**.
-- Landing and taking hits charges the gold meter under your health bar.
-  At full meter, fire your projectile special: BRINE's Harbour Chain or
-  SABLE's Lantern Bolt.
-- K.O. ends the round under a big banner with the loser fallen on the
-  dock; win the match for the winner screen, then rematch or go back to
-  the title.
+- Every move has its own range, damage, startup and recovery; attacks step in,
+  heavy attacks draw a big slash arc, and hitting an opponent during their startup
+  scores a COUNTER! for bonus damage.
+- Block by holding away or the block key: blocked hits deal only chip damage and
+  spark blue. Health bars show a delayed white "ghost" of recent damage.
+- Landing and taking hits fills the SUPER meter; at full gold, fire your projectile
+  special (BRINE's Harbour Chain, SABLE's Lantern Bolt).
+- Double-tap to dash with afterimages — dashes cancel straight into attacks.
+- Best of 3 rounds with round-win pips, K.O. banner, winner screen and rematch.
 
 ## Layout
 
-- `game/index.html` — page shell and controls footer
-- `game/src/main.js` — match flow and the fixed-step loop
-- `game/src/config.js` — every tuning number: bodies, moves, frame data
-- `game/src/input.js` — keyboard/mouse intents and double-tap dash detection
-- `game/src/fighter.js` — fighter state machine: dash, lunge, stun, blocking
-- `game/src/combat.js` — hit resolution, projectiles, sparks, hitstop, shake
-- `game/src/render.js` — the harbour stage and both fighters' poses
-- `game/src/hud.js` — bars, ghost bar, meter, timer, pips, banners, screens
-- `game/src/ai.js` — the VS CPU brain
-- `game/src/audio.js` — WebAudio synth sound effects
-- `game/src/shots.js` — deterministic `?shot=` scenes used for screenshots
-- `main.ts` — the hand-in program (copies `game/` + `screenshots/`, writes `dossier.json`)
-- `vendor/makefun-game.ts` — the kit's dossier library, unchanged
+- `game/index.html` — page, canvas, controls footer
+- `game/src/main.js` — boot, game loop, screen state machine
+- `game/src/config.js` — balance table (range/damage/startup/recovery per move)
+- `game/src/input.js` — keyboard, double-tap dash, mouse
+- `game/src/fighter.js` — fighter state, physics, animation states
+- `game/src/combat.js` — hit resolution, block/chip, projectiles, combos
+- `game/src/render.js` — harbour stage, cel fighter figures, effects
+- `game/src/hud.js` — portrait health bars, SUPER meter, timer, banners
+- `game/src/audio.js` — WebAudio synth effects (no audio files)
+- `game/src/ai.js` — CPU opponent
+- `game/src/shots.js` — deterministic `?shot=` screenshot scenes
+- `main.ts` — hand-in: copies `game/` + `screenshots/` to the output dir and
+  writes `dossier.json` via `vendor/makefun-game.ts`
 
-Screenshots are real renders of the game posed through its `?shot=`
-scenes: title, clash, special and K.O.
+Plain JS modules, no libraries, no network resources. Sounds are synthesized live.

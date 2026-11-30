@@ -1,86 +1,83 @@
-// Deterministic screenshot scenes for ?shot=title|clash|special|ko.
-// Each scene poses REAL game state (fighters, attacks, particles, bars)
-// so the screenshot the judge sees is the game itself, staged.
+// shots.js — deterministic ?shot= scene poses of real game state for the maker's screenshots.
+// Scenes: title | clash | special | ko. The main loop renders these frozen, exactly as posed.
 
-import { VIEW } from './config.js';
+export function setupShot(game, name) {
+  const [p1, p2] = game.fighters;
+  game.mode = 'versus';
+  game.round = 1;
+  game.timer = 99;
 
-export function isShotMode() {
-  return new URLSearchParams(location.search).get('shot');
-}
-
-export function poseShot(game, kind) {
-  const { p1, p2, fx } = game;
-  game.phase = 'fight';
-  game.timerSeconds = 99;
-
-  if (kind === 'title') {
-    game.phase = 'title';
-    p1.x = 300; p1.facing = 1;
-    p2.x = 980; p2.facing = -1;
+  if (name === 'title') {
+    game.screen = 'title';
+    p1.reset(360, 1);
+    p2.reset(920, -1);
     return;
   }
 
-  if (kind === 'clash') {
-    game.timerSeconds = 57;
-    p1.x = 520; p1.facing = 1;
-    p2.x = 756; p2.facing = -1;
-    p1.hp = 78; p1.ghostHp = 86; p1.meter = 46;
-    p2.hp = 63; p2.ghostHp = 74; p2.meter = 71;
-    p2.roundsWon = 1;
-    // BRINE's heavy hook is mid-swing, connecting with SABLE's face.
-    p1.startAttack('heavy');
-    p1.attack.t = p1.def.moves.heavy.startup + 1;
-    p2.state = 'hit'; p2.stateT = 2; p2.flashT = 0; p2.stunFrames = 17;
-    fx.sparks(p2.x - 40, p2.y - p2.def.height * 0.66, '#ffb347', 20, 10);
-    fx.sparks(p2.x - 40, p2.y - p2.def.height * 0.66, '#ffe9a8', 10, 7);
-    fx.sparks(p2.x - 92, p2.y - p2.def.height * 0.72, '#ff7d1c', 14, 9);
-    // Fan the burst out into a star so it reads at judge size.
-    for (const p of fx.particles) {
-      p.x += (Math.random() - 0.5) * 64;
-      p.y += (Math.random() - 0.5) * 56;
-      p.size += 3;
-    }
-    fx.shake = 9;
+  if (name === 'clash') {
+    game.screen = 'fight';
+    game.timer = 57;
+    p1.reset(505, 1);
+    p2.reset(688, -1);
+    p1.hp = 88; p1.hpGhost = 96; p1.meter = 46;
+    p2.hp = 62; p2.hpGhost = 79;
+    p1.combo = 3; p1.comboDamage = 27; p1.comboT = 90;
+    // BRINE's Crane Hook mid-active, SABLE recoiling with hit-flash.
+    p1.move = p1.def.moves.heavy;
+    p1.moveKind = 'heavy';
+    p1.moveHitDone = true;
+    p1.state = 'attack';
+    p1.stateT = p1.move.startup + 1;
+    p2.state = 'hit';
+    p2.stateT = 3;
+    p2.stunDur = 17;
+    p2.flashT = 4;
+    game.spawnSlashArc(p1, 'heavy');
+    game.fx.arcs[0].t = 3;
+    game.spawnHitFX(648, 498, p1.def.colors.accent, true);
+    for (const b of game.fx.bursts) b.t = 2;
+    game.spawnDamageNumber(668, 452, 13, false);
+    game.fx.dmgNums[0].t = 5;
     return;
   }
 
-  if (kind === 'special') {
-    game.timerSeconds = 41;
-    p1.x = 356; p1.facing = 1;
-    p2.x = 1010; p2.facing = -1;
-    p1.hp = 88; p1.ghostHp = 90; p1.meter = 100;
-    p2.hp = 70; p2.ghostHp = 78; p2.meter = 34;
-    p1.roundsWon = 1;
-    // SABLE has just loosed her Lantern Bolt; BRINE raises his guard and
-    // the bolt bursts against it in blue block sparks, mid-stage.
-    p2.startAttack('special');
-    p2.attack.t = p2.def.moves.special.startup + 2;
-    p2.attack.fired = true;
-    p2.meter = 0;
-    fx.projectiles.push({
-      x: 560, y: p2.y - p2.def.height * 0.62,
-      vx: -p2.def.moves.special.projectileSpeed,
-      owner: p2, move: p2.def.moves.special, life: 200,
-    });
+  if (name === 'special') {
+    game.screen = 'fight';
+    game.timer = 73;
+    p1.reset(428, 1);
+    p2.reset(884, -1);
+    p1.hp = 96; p1.hpGhost = 100; p1.meter = 64;
+    p2.hp = 84; p2.hpGhost = 90; p2.meter = 0;
+    // SABLE just fired her Lantern Bolt; it is about to slam into BRINE's guard.
+    p2.move = p2.def.moves.special;
+    p2.moveKind = 'special';
+    p2.moveHitDone = true;
+    p2.state = 'attack';
+    p2.stateT = p2.move.startup + 2;
     p1.blocking = true;
-    fx.sparks(452, p1.y - p1.def.height * 0.6, '#57b6ff', 16, 8);
-    fx.sparks(452, p1.y - p1.def.height * 0.6, '#e8ff47', 8, 7);
+    const y = p2.y - 185;
+    const trail = [];
+    for (let i = 1; i <= 8; i++) trail.push({ x: 560 + i * 12, y, t: i });
+    game.projectiles.push({ x: 548, y, vx: -11, ownerIdx: 1, trail });
+    game.spawnBlockSpark(505, y + 6);
+    for (const b of game.fx.bursts) b.t = 2;
     return;
   }
 
-  if (kind === 'ko') {
-    game.phase = 'ko';
-    game.phaseT = 40;
-    game.timerSeconds = 23;
-    p1.x = 700; p1.facing = -1;
-    p2.x = 470; p2.facing = 1;
-    // SABLE stands victorious over the fallen BRINE.
-    p1.hp = 0; p1.ghostHp = 0; p1.state = 'ko';
-    p2.hp = 37; p2.ghostHp = 44; p2.meter = 58;
-    p2.state = 'win';
-    p2.roundsWon = 1;
-    game.roundWinner = p2;
-    fx.sparks(p1.x - 60, VIEW.floorY - 30, '#ffb347', 10, 6);
+  if (name === 'ko') {
+    game.screen = 'roundEnd';
+    game.screenT = 46;
+    game.round = 2;
+    game.timer = 41;
+    p1.reset(520, 1);
+    p2.reset(782, -1);
+    p1.hp = 37; p1.hpGhost = 54; p1.meter = 72;
+    p1.wins = 2;
+    p1.state = 'win';
+    p2.hp = 0; p2.hpGhost = 0;
+    p2.state = 'ko';
     return;
   }
+
+  game.screen = 'title';
 }

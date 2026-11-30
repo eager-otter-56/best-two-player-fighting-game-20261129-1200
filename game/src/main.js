@@ -1,261 +1,286 @@
-// Tide & Tail: Harbour Clash — entry point and match flow.
-// Owns the game state (title → intro → fight → ko → roundEnd → matchEnd),
-// the fixed-step loop, hitstop, and wiring between input, AI, combat,
-// rendering, HUD and sound.
+// main.js — boot, game loop, screen state machine (title / intro / fight / roundEnd / matchEnd),
+// effect bookkeeping, projectile spawning, round & match flow.
 
-import { FIGHTERS, ROUND } from './config.js';
+import { FIGHTERS, ROUND_TIME, WINS_NEEDED, INTRO_ROUND_FRAMES, INTRO_FIGHT_FRAMES, FLOOR_Y } from './config.js';
 import { Input } from './input.js';
 import { Fighter } from './fighter.js';
-import { Effects, resolveAttack, resolveProjectiles } from './combat.js';
-import { CpuBrain } from './ai.js';
-import { drawStage, drawFighter, drawProjectiles, drawParticles, drawEffectsBack } from './render.js';
-import { drawHud, drawBanner, drawTitle, drawWinner, pointIn, BTN_VERSUS, BTN_CPU, BTN_REMATCH, BTN_TITLE } from './hud.js';
-import { SoundBank } from './audio.js';
-import { isShotMode, poseShot } from './shots.js';
+import { updateCombat } from './combat.js';
+import { drawScene } from './render.js';
+import { drawHUD, drawBanner, drawTitle, drawWinner, TITLE_BUTTONS, WINNER_BUTTON } from './hud.js';
+import { SoundFX } from './audio.js';
+import { CpuAI } from './ai.js';
+import { setupShot } from './shots.js';
 
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
 
 const game = {
-  p1: new Fighter(FIGHTERS.brine, 330, 1),
-  p2: new Fighter(FIGHTERS.sable, 950, -1),
-  fx: new Effects(),
   frame: 0,
-  phase: 'title',        // title|intro|fight|ko|roundEnd|matchEnd
-  phaseT: 0,
+  screen: 'title', // title | intro | fight | roundEnd | matchEnd
+  screenT: 0,
+  mode: 'versus', // versus | cpu
   round: 1,
-  timerSeconds: ROUND.timeSeconds,
-  timerFrames: 0,
-  mode: 'versus',        // versus|cpu
-  roundWinner: null,
+  timer: ROUND_TIME,
+  timerT: 0,
+  hitstop: 0,
+  shake: 0,
+  introPhase: 'round',
+  timeUp: false,
   matchWinner: null,
-  koByTimeout: false,
-  mouse: { x: 0, y: 0 },
+  fighters: [
+    new Fighter(FIGHTERS[0], 380, 1),
+    new Fighter(FIGHTERS[1], 900, -1),
+  ],
+  projectiles: [],
+  afterimages: [],
+  fx: { sparks: [], rings: [], bursts: [], arcs: [], dmgNums: [] },
+  callout: null,
+  sfx: new SoundFX(),
+  shot: null,
+
+  spawnProjectile(f) {
+    const idx = this.fighters.indexOf(f);
+    this.projectiles.push({
+      x: f.x + f.facing * (f.def.halfWidth + 26),
+      y: f.y - 185,
+      vx: f.facing * f.def.moves.special.projectileSpeed,
+      ownerIdx: idx,
+      trail: [],
+    });
+  },
+  addAfterimage(f) {
+    this.afterimages.push({
+      snapshot: {
+        def: f.def, x: f.x, y: f.y, facing: f.facing, state: 'dash',
+        stateT: 0, move: null, moveKind: null, grounded: f.grounded,
+        blocking: false, flashT: 0, walkPhase: f.walkPhase, idlePhase: f.idlePhase,
+        movePhase: () => null,
+      },
+      alpha: 0.34,
+    });
+  },
+  spawnHitFX(x, y, color, heavy) {
+    this.fx.bursts.push({ x, y, t: 0, life: heavy ? 15 : 11, size: heavy ? 58 : 36, color, rot: Math.random() * 3 });
+    this.fx.rings.push({ x, y, t: 0, life: 13, color });
+    const n = heavy ? 13 : 8;
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const sp = 2.5 + Math.random() * (heavy ? 7 : 5);
+      this.fx.sparks.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 1, t: 0, life: 10 + Math.random() * 7, color: i % 3 ? color : '#ffffff' });
+    }
+  },
+  spawnBlockSpark(x, y) {
+    this.fx.bursts.push({ x, y, t: 0, life: 10, size: 30, color: '#57b6ff', rot: Math.random() * 3 });
+    for (let i = 0; i < 7; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const sp = 2 + Math.random() * 4;
+      this.fx.sparks.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, t: 0, life: 9, color: '#57b6ff' });
+    }
+  },
+  spawnSlashArc(atk, kind) {
+    this.fx.arcs.push({
+      x: atk.x + atk.facing * (atk.def.halfWidth + atk.move.range * 0.52),
+      y: atk.y - 195,
+      facing: atk.facing,
+      rot: kind === 'heavy' ? -0.5 : 0.2,
+      r: atk.move.range * 0.95,
+      t: 0,
+      life: 13,
+      color: atk.def.colors.accent,
+    });
+  },
+  spawnDamageNumber(x, y, val, big) {
+    this.fx.dmgNums.push({ x, y, val, big, t: 0, life: 46 });
+  },
+  addCallout(text, color) {
+    this.callout = { text, color, t: 0, life: 52 };
+  },
+  onKO(loser, winner) {
+    if (this.screen !== 'fight') return;
+    loser.state = 'ko';
+    loser.stateT = 0;
+    winner.wins++;
+    this.sfx.ko();
+    this.shake = Math.max(this.shake, 11);
+    this.hitstop = Math.max(this.hitstop, 9);
+    this.screen = 'roundEnd';
+    this.screenT = 0;
+    this.timeUp = false;
+  },
 };
-game.fx.fighters = [game.p1, game.p2];
+window.__game = game;
 
 const input = new Input(canvas);
-const sound = new SoundBank();
-const cpu = new CpuBrain();
+const cpu = new CpuAI();
 
-const fxHooks = {
-  onDash: () => sound.dash(),
-  onJump: () => sound.jump(),
-};
+function resetPositions() {
+  game.fighters[0].reset(380, 1);
+  game.fighters[1].reset(900, -1);
+  game.projectiles.length = 0;
+  game.afterimages.length = 0;
+  game.fx.sparks.length = 0;
+  game.fx.rings.length = 0;
+  game.fx.bursts.length = 0;
+  game.fx.arcs.length = 0;
+  game.fx.dmgNums.length = 0;
+  game.callout = null;
+  game.hitstop = 0;
+  game.shake = 0;
+}
 
 function startMatch(mode) {
   game.mode = mode;
-  game.p1.roundsWon = 0;
-  game.p2.roundsWon = 0;
+  game.fighters[0].wins = 0;
+  game.fighters[1].wins = 0;
   game.round = 1;
+  game.matchWinner = null;
+  cpu.reset();
   startRound();
 }
 
 function startRound() {
-  game.p1.reset(330, 1);
-  game.p2.reset(950, -1);
-  game.fx.reset();
-  game.timerSeconds = ROUND.timeSeconds;
-  game.timerFrames = 0;
-  game.roundWinner = null;
-  game.koByTimeout = false;
-  game.phase = 'intro';
-  game.phaseT = 0;
+  resetPositions();
+  game.timer = ROUND_TIME;
+  game.timerT = 0;
+  game.screen = 'intro';
+  game.screenT = 0;
+  game.introPhase = 'round';
+  game.sfx.roundBeep(false);
 }
 
-function endRound(winner, byTimeout) {
-  game.roundWinner = winner;
-  game.koByTimeout = byTimeout;
-  winner.roundsWon++;
-  game.phase = 'ko';
-  game.phaseT = 0;
-  sound.ko();
-  if (winner === game.p1) { if (game.p2.state !== 'ko') game.p2.state = 'ko'; }
-  else if (game.p1.state !== 'ko') game.p1.state = 'ko';
+function endRoundByTime() {
+  const [a, b] = game.fighters;
+  const loser = a.hp === b.hp ? (Math.random() < 0.5 ? a : b) : (a.hp < b.hp ? a : b);
+  const winner = loser === a ? b : a;
+  loser.state = 'ko';
+  loser.stateT = 0;
+  winner.wins++;
+  game.screen = 'roundEnd';
+  game.screenT = 0;
+  game.timeUp = true;
+  game.sfx.ko();
 }
 
-function step() {
+function updateFX() {
+  for (const key of ['sparks', 'rings', 'bursts', 'arcs', 'dmgNums']) {
+    const list = game.fx[key];
+    for (let i = list.length - 1; i >= 0; i--) {
+      const o = list[i];
+      o.t++;
+      if (o.vx !== undefined) { o.x += o.vx; o.y += o.vy; o.vy += 0.25; }
+      if (o.t >= o.life) list.splice(i, 1);
+    }
+  }
+  for (let i = game.afterimages.length - 1; i >= 0; i--) {
+    game.afterimages[i].alpha -= 0.045;
+    if (game.afterimages[i].alpha <= 0) game.afterimages.splice(i, 1);
+  }
+  if (game.callout) {
+    game.callout.t++;
+    if (game.callout.t >= game.callout.life) game.callout = null;
+  }
+  if (game.shake > 0) game.shake *= 0.82;
+}
+
+function pointIn(p, r) { return p && p.x >= r.x && p.x <= r.x + r.w && p.y >= r.y && p.y <= r.y + r.h; }
+
+function update() {
   game.frame++;
-  game.phaseT++;
-  game.mouse = input.mouse;
-  sound.ensure();
+  game.screenT++;
+  const click = input.takeClick();
 
-  // Global keys.
-  if (input.takeGlobal('KeyM')) sound.toggleMute();
-  if (game.phase === 'title') {
-    if (input.takeGlobal('Enter')) { sound.uiClick(); startMatch('versus'); }
-    else if (input.takeGlobal('Digit2')) { sound.uiClick(); startMatch('cpu'); }
-    else if (input.mouse.clicked) {
-      if (pointIn(BTN_VERSUS, input.mouse.x, input.mouse.y)) { sound.uiClick(); startMatch('versus'); }
-      else if (pointIn(BTN_CPU, input.mouse.x, input.mouse.y)) { sound.uiClick(); startMatch('cpu'); }
+  if (input.wasPressed('KeyM')) game.sfx.muted = !game.sfx.muted;
+  if (input.anyKey || click) game.sfx.ensure();
+
+  if (game.screen === 'title') {
+    let start = null;
+    if (click) {
+      for (const b of TITLE_BUTTONS) if (pointIn(click, b)) start = b.id;
     }
-    input.endFrame();
-    return;
-  }
-  if (game.phase === 'matchEnd') {
-    if (input.takeGlobal('KeyR')) startMatch(game.mode);
-    else if (input.takeGlobal('Escape')) { game.phase = 'title'; game.phaseT = 0; }
-    else if (input.mouse.clicked) {
-      if (pointIn(BTN_REMATCH, input.mouse.x, input.mouse.y)) startMatch(game.mode);
-      else if (pointIn(BTN_TITLE, input.mouse.x, input.mouse.y)) { game.phase = 'title'; game.phaseT = 0; }
+    if (input.wasPressed('Enter')) start = 'versus';
+    if (input.wasPressed('Digit2')) start = 'cpu';
+    if (start) startMatch(start);
+  } else if (game.screen === 'intro') {
+    const limit = game.introPhase === 'round' ? INTRO_ROUND_FRAMES : INTRO_FIGHT_FRAMES;
+    if (game.screenT === 1 && game.introPhase === 'fight') game.sfx.roundBeep(true);
+    if (game.screenT >= limit) {
+      if (game.introPhase === 'round') { game.introPhase = 'fight'; game.screenT = 0; }
+      else { game.screen = 'fight'; game.screenT = 0; }
     }
-    input.endFrame();
-    return;
-  }
-  if (input.takeGlobal('Escape')) { game.phase = 'title'; game.phaseT = 0; input.endFrame(); return; }
-  if (input.takeGlobal('KeyR') && (game.phase === 'ko' || game.phase === 'roundEnd')) {
-    startMatch(game.mode);
-    input.endFrame();
-    return;
-  }
-
-  const { p1, p2, fx } = game;
-
-  if (game.phase === 'intro') {
-    if (game.phaseT === 1) sound.bell();
-    if (game.phaseT >= ROUND.introRoundFrames + ROUND.introFightFrames) {
-      game.phase = 'fight';
-      game.phaseT = 0;
-    }
-    input.endFrame();
-    return;
-  }
-
-  if (game.phase === 'ko') {
-    fx.update();
-    p1.update(idleIntent(), p2, fxHooks);
-    p2.update(idleIntent(), p1, fxHooks);
-    if (game.phaseT >= ROUND.koBannerFrames) {
-      const loser = game.roundWinner === p1 ? p2 : p1;
-      loser.state = 'ko';
-      game.roundWinner.state = 'win';
-      if (game.roundWinner.roundsWon >= ROUND.winsNeeded) {
-        game.matchWinner = game.roundWinner;
-        game.phase = 'matchEnd';
-      } else {
-        game.round++;
-        game.phase = 'roundEnd';
-        game.phaseT = 0;
+  } else if (game.screen === 'fight') {
+    if (game.hitstop > 0) {
+      game.hitstop--;
+    } else {
+      const i0 = input.intent(0);
+      const i1 = game.mode === 'cpu' ? cpu.intent(game.fighters[1], game.fighters[0]) : input.intent(1);
+      game.fighters[0].update(i0, game.fighters[1], game);
+      game.fighters[1].update(i1, game.fighters[0], game);
+      // Body push-apart so fighters never overlap.
+      const [a, b] = game.fighters;
+      const minGap = a.def.halfWidth + b.def.halfWidth - 8;
+      if (Math.abs(b.x - a.x) < minGap && Math.abs(a.y - b.y) < 120) {
+        const push = (minGap - Math.abs(b.x - a.x)) / 2 * Math.sign(b.x - a.x || 1);
+        a.x -= push; b.x += push;
+        a.clampStage(); b.clampStage();
+      }
+      updateCombat(game);
+      game.timerT++;
+      if (game.timerT >= 60) {
+        game.timerT = 0;
+        game.timer--;
+        if (game.timer <= 0) { game.timer = 0; endRoundByTime(); }
       }
     }
-    input.endFrame();
-    return;
-  }
-
-  if (game.phase === 'roundEnd') {
-    fx.update();
-    if (game.phaseT >= 40) startRound();
-    input.endFrame();
-    return;
-  }
-
-  // phase === 'fight'
-  // Hitstop freezes the world for a few frames — the punch of every hit.
-  if (fx.hitstop > 0) {
-    fx.hitstop--;
-    input.endFrame();
-    return;
-  }
-
-  const it1 = input.intentFor('p1');
-  const it2 = game.mode === 'cpu' ? cpu.intent(p2, p1) : input.intentFor('p2');
-
-  const before1 = snapshot(p1);
-  const before2 = snapshot(p2);
-  p1.update(it1, p2, fxHooks);
-  p2.update(it2, p1, fxHooks);
-  playSwingSounds(p1, before1);
-  playSwingSounds(p2, before2);
-
-  for (const ev of [resolveAttack(p1, p2, fx), resolveAttack(p2, p1, fx)]) {
-    if (ev === 'hit') sound.hitHeavy();
-    else if (ev === 'block') sound.block();
-    else if (ev === 'specialCast') sound.specialCast();
-  }
-  for (const ev of resolveProjectiles(fx, [p1, p2])) {
-    if (ev === 'specialHit') sound.specialHit();
-    else if (ev === 'specialBlock') sound.block();
-  }
-  fx.update();
-
-  // Timer.
-  game.timerFrames++;
-  if (game.timerFrames >= 60) {
-    game.timerFrames = 0;
-    game.timerSeconds--;
-    if (game.timerSeconds <= 0) {
-      endRound(p1.hp === p2.hp ? (Math.random() < 0.5 ? p1 : p2) : (p1.hp > p2.hp ? p1 : p2), true);
+  } else if (game.screen === 'roundEnd') {
+    const winner = game.fighters.find((f) => f.state !== 'ko');
+    if (winner && winner.grounded && game.screenT > 30) winner.state = 'win';
+    if (game.screenT > 130) {
+      if (game.fighters[0].wins >= WINS_NEEDED || game.fighters[1].wins >= WINS_NEEDED) {
+        game.matchWinner = game.fighters[0].wins > game.fighters[1].wins ? game.fighters[0] : game.fighters[1];
+        game.screen = 'matchEnd';
+        game.screenT = 0;
+      } else {
+        game.round++;
+        startRound();
+      }
     }
-  }
-  // K.O. check.
-  if (game.phase === 'fight') {
-    if (p1.hp <= 0 && p2.hp > 0) endRound(p2, false);
-    else if (p2.hp <= 0 && p1.hp > 0) endRound(p1, false);
-    else if (p1.hp <= 0 && p2.hp <= 0) endRound(Math.random() < 0.5 ? p1 : p2, false);
+  } else if (game.screen === 'matchEnd') {
+    if (input.wasPressed('KeyR') || (click && pointIn(click, WINNER_BUTTON))) startMatch(game.mode);
+    else if (input.wasPressed('Escape')) { game.screen = 'title'; game.screenT = 0; }
   }
 
+  if ((game.screen === 'fight' || game.screen === 'intro') && input.wasPressed('Escape')) {
+    game.screen = 'title';
+    game.screenT = 0;
+  }
+  updateFX();
   input.endFrame();
 }
 
-function idleIntent() {
-  return { left: false, right: false, up: false, down: false, jumpEdge: false, light: false, heavy: false, special: false, dash: 0 };
-}
-
-function snapshot(f) {
-  return { state: f.state, attackT: f.attack ? f.attack.t : -1, key: f.attack ? f.attack.key : null };
-}
-
-function playSwingSounds(f, before) {
-  if (f.state === 'attack' && f.attack && (before.key !== f.attack.key || before.attackT > f.attack.t)) {
-    if (f.attack.key !== 'special') sound.swing();
-  }
-}
-
 function render() {
-  ctx.save();
-  if (game.fx.shake > 0.2) {
-    const s = game.fx.shake;
-    ctx.translate((Math.random() - 0.5) * s * 1.6, (Math.random() - 0.5) * s * 1.2);
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  drawScene(ctx, game);
+  if (game.screen === 'title') drawTitle(ctx, game);
+  else {
+    drawHUD(ctx, game);
+    if (game.screen === 'intro' || game.screen === 'roundEnd') drawBanner(ctx, game);
+    if (game.screen === 'matchEnd') drawWinner(ctx, game);
   }
-  drawStage(ctx, game.frame);
-  drawEffectsBack(ctx, game.fx);
-  // Far fighter first so the near one overlaps naturally.
-  const order = game.p1.x < game.p2.x ? [game.p2, game.p1] : [game.p1, game.p2];
-  for (const f of order) drawFighter(ctx, f);
-  drawProjectiles(ctx, game.fx);
-  drawParticles(ctx, game.fx);
-  ctx.restore();
-
-  if (game.phase !== 'title') drawHud(ctx, game);
-  drawBanner(ctx, game);
-  if (game.phase === 'title') drawTitle(ctx, game);
-  if (game.phase === 'matchEnd') drawWinner(ctx, game);
 }
 
-// Fixed-step loop: the game thinks at 60 steps a second on any display.
-let last = 0;
-let acc = 0;
-function loop(ts) {
-  requestAnimationFrame(loop);
-  if (!last) last = ts;
-  acc += Math.min(100, ts - last);
-  last = ts;
-  const stepMs = 1000 / 60;
-  while (acc >= stepMs) {
-    step();
-    acc -= stepMs;
-  }
-  render();
-}
-
-// Screenshot mode: pose one deterministic scene and hold it.
-const shot = isShotMode();
-if (shot) {
-  poseShot(game, shot);
-  game.mouse = { x: -10, y: -10 };
-  const hold = () => { render(); requestAnimationFrame(hold); };
-  requestAnimationFrame(hold);
-  window.__shotReady = true;
+const shotName = new URLSearchParams(location.search).get('shot');
+if (shotName) {
+  game.shot = shotName;
+  setupShot(game, shotName);
+  // Freeze the posed scene: render only, no update loop.
+  (function renderShot() {
+    render();
+    requestAnimationFrame(renderShot);
+  })();
 } else {
-  requestAnimationFrame(loop);
+  (function loop() {
+    update();
+    render();
+    requestAnimationFrame(loop);
+  })();
 }
