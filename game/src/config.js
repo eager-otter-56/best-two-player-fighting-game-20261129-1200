@@ -1,90 +1,77 @@
-// TIDE & TAIL: HARBOUR CLASH — balance table, colours, controls.
-// All numbers tuned so BRINE (short reach, heavy, slow) and SABLE
-// (long reach, light, fast) feel genuinely different in play.
+// Tide & Tail: Harbour Clash — tuning tables and shared constants.
+// Every number that decides how the game feels lives in this one file:
+// stage geometry, round rules, per-fighter bodies and per-move frame data.
 
-export const VIEW = { W: 1280, H: 800, GROUND_Y: 668 };
+export const VIEW = { w: 1280, h: 800, floorY: 646 };
 
-export const COLOURS = {
-  skyTop: '#141232',
-  skyMid: '#1d1a4a',
-  skyLow: '#2c2358',
-  sea: '#0e1a33',
-  dock: '#241f3a',
-  dockEdge: '#3a3160',
-  crane: '#191536',
-  craneLight: '#2c2560',
-  lantern: '#ffb347',
-  lanternGlow: 'rgba(255,179,71,0.55)',
-  containerA: '#7a2e3d',
-  containerB: '#2e5d6b',
-  containerC: '#6b5a2e',
-  brineTeal: '#17b8a6',
-  brineDark: '#0e7d72',
-  brineOrange: '#ff7a1a',
-  brineSkin: '#f2c79b',
-  sableViolet: '#8a5cff',
-  sableDark: '#5a34c9',
-  sableYellow: '#ffe14d',
-  sableSkin: '#e8d5ff',
-  spark: '#ff9a1f',
-  sparkCore: '#fff3c4',
-  blockBlue: '#4db8ff',
-  hitFlash: '#ffffff',
-  hudBg: 'rgba(8,8,24,0.72)',
-  hudBar: '#2a2350',
-  brineBar: '#17d8c2',
-  sableBar: '#a678ff',
-  ghostBar: '#ffffff',
-  chipBar: '#ffd23e',
-  text: '#f4f1ff',
-  muted: '#b9b3e6',
+export const ROUND = {
+  timeSeconds: 99,
+  winsNeeded: 2,          // best of 3 rounds
+  introRoundFrames: 34,   // "ROUND n" card — kept short for tempo
+  introFightFrames: 16,   // "FIGHT!" card
+  koBannerFrames: 132,    // how long the K.O. moment breathes
 };
 
-// Frames are 60fps ticks. Damage in HP (100 HP per round).
-export const MOVES = {
-  brine: {
-    light:  { name: 'Dockhand Jab',  range: 108, damage: 5,  startup: 5,  active: 4, recovery: 11, hitstop: 3,  push: 6,  meter: 7 },
-    heavy:  { name: 'Crane Hook',    range: 148, damage: 13, startup: 16, active: 5, recovery: 27, hitstop: 6,  push: 16, meter: 12 },
-    air:    { name: 'Drop Anchor',   range: 120, damage: 9,  startup: 6,  active: 6, recovery: 14, hitstop: 5,  push: 10, meter: 9 },
-    special:{ name: 'Harbour Chain', range: 999, damage: 16, startup: 14, active: 8, recovery: 30, hitstop: 7,  push: 22, meter: -100, projectile: true, projSpeed: 9 },
-  },
-  sable: {
-    light:  { name: 'Tail Flick',    range: 132, damage: 4,  startup: 4,  active: 4, recovery: 8,  hitstop: 3,  push: 5,  meter: 7 },
-    heavy:  { name: 'Lantern Slash', range: 168, damage: 10, startup: 12, active: 5, recovery: 20, hitstop: 5,  push: 13, meter: 11 },
-    air:    { name: 'Moon Swipe',    range: 140, damage: 8,  startup: 5,  active: 6, recovery: 12, hitstop: 4,  push: 9,  meter: 9 },
-    special:{ name: 'Lantern Bolt',  range: 999, damage: 15, startup: 12, active: 8, recovery: 26, hitstop: 7,  push: 20, meter: -100, projectile: true, projSpeed: 11 },
-  },
+export const TEMPO = {
+  dashWindowMs: 250,      // second tap must land inside this window
+  dashFrames: 11,         // ~180 ms of dash at 60 fps
+  dashSpeedMult: 3,       // dash speed = walk speed * this
 };
 
+// Move fields: range (px of reach past the body's front edge), damage,
+// startup / active / recovery in 60 fps frames, hitstop (freeze frames on
+// connect), push (knockback px), meter gained by the attacker on connect,
+// chip (damage through a block), lunge (forward px/frame while attacking).
 export const FIGHTERS = {
   brine: {
-    id: 'brine', name: 'BRINE', title: 'Harbour Crane-Operator',
-    height: 348, width: 118, crouchHeight: 240,
-    walkSpeed: 3.1, jumpVel: -13.5, gravity: 0.72,
+    id: 'brine',
+    name: 'BRINE',
+    epithet: 'the harbour crane-operator',
+    height: 348,
+    width: 148,
     hp: 100,
+    walk: 4.4,
+    jumpVel: -14.6,
+    gravity: 0.78,
+    colors: {
+      main: '#12b5a5', dark: '#0a6e66', accent: '#ff7d1c',
+      skin: '#e8b08a', trim: '#ffd23e', flash: '#ffffff',
+    },
+    moves: {
+      light:   { name: 'Dockhand Jab',   range: 108, damage: 5,  startup: 5,  active: 4, recovery: 11, hitstop: 4, push: 7,  meter: 8,  chip: 1, lunge: 2.2 },
+      heavy:   { name: 'Crane Hook',     range: 148, damage: 13, startup: 16, active: 5, recovery: 27, hitstop: 8, push: 17, meter: 13, chip: 2, lunge: 4.4 },
+      air:     { name: 'Drop Anchor',    range: 120, damage: 9,  startup: 6,  active: 6, recovery: 14, hitstop: 6, push: 11, meter: 10, chip: 1, lunge: 1.6 },
+      special: { name: 'Harbour Chain',  range: 0,   damage: 16, startup: 14, active: 8, recovery: 30, hitstop: 9, push: 22, meter: 0,  chip: 3, lunge: 0, projectileSpeed: 9 },
+    },
   },
   sable: {
-    id: 'sable', name: 'SABLE', title: 'Shadow-Cat Fencer',
-    height: 398, width: 84, crouchHeight: 250,
-    walkSpeed: 4.6, jumpVel: -15.0, gravity: 0.72,
+    id: 'sable',
+    name: 'SABLE',
+    epithet: 'the shadow-cat fencer',
+    height: 398,
+    width: 84,
     hp: 100,
+    walk: 6.2,
+    jumpVel: -15.8,
+    gravity: 0.78,
+    colors: {
+      main: '#7b4dff', dark: '#3d2470', accent: '#e8ff47',
+      skin: '#241b38', trim: '#e8ff47', flash: '#ffffff',
+    },
+    moves: {
+      light:   { name: 'Tail Flick',    range: 132, damage: 4,  startup: 4,  active: 4, recovery: 8,  hitstop: 4, push: 6,  meter: 8,  chip: 1, lunge: 3.4 },
+      heavy:   { name: 'Lantern Slash', range: 168, damage: 10, startup: 12, active: 5, recovery: 20, hitstop: 7, push: 14, meter: 12, chip: 2, lunge: 3.0 },
+      air:     { name: 'Moon Swipe',    range: 140, damage: 8,  startup: 5,  active: 6, recovery: 12, hitstop: 5, push: 10, meter: 10, chip: 1, lunge: 2.0 },
+      special: { name: 'Lantern Bolt',  range: 0,   damage: 15, startup: 12, active: 8, recovery: 26, hitstop: 9, push: 20, meter: 0,  chip: 3, lunge: 0, projectileSpeed: 11 },
+    },
   },
 };
 
-export const CONTROLS = {
-  p1: {
-    left: 'KeyA', right: 'KeyD', up: 'KeyW', down: 'KeyS',
-    light: 'KeyF', heavy: 'KeyG', special: 'KeyH',
-    labels: { left: 'A', right: 'D', up: 'W', down: 'S', light: 'F', heavy: 'G', special: 'H' },
-  },
-  p2: {
-    left: 'ArrowLeft', right: 'ArrowRight', up: 'ArrowUp', down: 'ArrowDown',
-    light: 'Comma', heavy: 'Period', special: 'Slash',
-    labels: { left: '←', right: '→', up: '↑', down: '↓', light: ',', heavy: '.', special: '/' },
-  },
+export const STAGE = {
+  skyTop: '#0b1030',
+  skyMid: '#1a1440',
+  skyLow: '#2c1a4d',
+  water: '#101c3f',
+  floor: '#241a33',
+  floorLine: '#3a2a55',
 };
-
-export const ROUND_TIME = 99;
-export const ROUNDS_TO_WIN = 2;
-export const HITSTOP_HEAVY_MS = 90;
-export const CHIP = { light: 1, heavy: 2, special: 3 };

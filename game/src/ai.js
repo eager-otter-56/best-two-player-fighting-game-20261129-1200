@@ -1,55 +1,72 @@
-// Simple, readable CPU opponent: approaches, pokes, blocks sometimes,
-// mixes light and heavy, jumps in occasionally, uses its special at full meter.
+// A simple, readable CPU opponent. It thinks in short plans: approach,
+// strike when in range, sometimes block an incoming swing, back off after
+// a knockdown — and it double-tap dashes to close distance, like a player.
 
-export function makeAi() {
-  return { think: 0, plan: 'approach', planT: 0, seed: Math.random() * 1000 };
-}
-
-export function aiControls(ai, self, foe, dt) {
-  ai.think -= dt;
-  ai.planT -= dt;
-  const dist = Math.abs(foe.x - self.x);
-  const dirTo = foe.x > self.x ? 1 : -1; // world direction toward foe
-  const facing = self.facing; // +1 faces right
-  const towardKey = dirTo === facing ? 'forward' : 'back';
-
-  if (ai.planT <= 0) {
-    const r = Math.random();
-    if (dist > 260) ai.plan = r < 0.75 ? 'approach' : 'jumpin';
-    else if (dist > 150) ai.plan = r < 0.5 ? 'approach' : 'poke';
-    else ai.plan = r < 0.4 ? 'poke' : r < 0.65 ? 'heavy' : r < 0.85 ? 'block' : 'retreat';
-    ai.planT = 18 + Math.random() * 30;
+export class CpuBrain {
+  constructor() {
+    this.planT = 0;
+    this.plan = 'approach';
+    this.reaction = 0;
+    this.dashQueued = 0;
+    this.dashCooldown = 90;
   }
 
-  const out = {
-    move: 0, forward: false, back: false, jump: false, crouch: false,
-    blocking: false, light: false, heavy: false, special: false,
-  };
+  intent(me, foe) {
+    const it = { left: false, right: false, up: false, down: false, jumpEdge: false, light: false, heavy: false, special: false, dash: 0 };
+    if (me.state === 'ko' || me.state === 'win') return it;
 
-  if (ai.plan === 'approach') { out.move = 1; out.forward = true; }
-  if (ai.plan === 'retreat') { out.move = -1; out.back = true; }
-  if (ai.plan === 'jumpin') {
-    out.move = 1; out.forward = true;
-    if (ai.think <= 0 && dist < 320) { out.jump = true; ai.think = 50; }
-    if (self.airborne && dist < 170 && ai.think <= 0) { out.heavy = true; ai.think = 40; }
+    const dist = Math.abs(foe.x - me.x);
+    const toward = foe.x > me.x ? 'right' : 'left';
+    const away = toward === 'right' ? 'left' : 'right';
+    const myReach = Math.max(me.def.moves.light.range, me.def.moves.heavy.range) + me.def.width / 2;
+
+    // Spend a full meter from range: the bolt is the whole point of saving it.
+    if (me.meter >= 100 && dist > myReach + 60 && me.grounded) {
+      it.special = true;
+      return it;
+    }
+
+    // React to an incoming attack: often block, sometimes get caught.
+    if (foe.state === 'attack' && dist < myReach + 130 && this.reaction <= 0) {
+      this.plan = Math.random() < 0.62 ? 'block' : 'approach';
+      this.planT = 14 + Math.random() * 10;
+      this.reaction = 26;
+    }
+    if (this.reaction > 0) this.reaction--;
+    if (this.dashCooldown > 0) this.dashCooldown--;
+
+    if (this.planT > 0) {
+      this.planT--;
+      if (this.plan === 'block') { it[away] = true; return it; }
+      if (this.plan === 'retreat') { it[away] = true; return it; }
+    } else {
+      // Pick a fresh plan.
+      if (foe.state === 'ko') this.plan = 'wait';
+      else if (dist > myReach + 40) this.plan = Math.random() < 0.3 && this.dashCooldown <= 0 ? 'dashIn' : 'approach';
+      else this.plan = ['strike', 'strike', 'strikeHeavy', 'retreat', 'hop'][Math.floor(Math.random() * 5)];
+      this.planT = 10 + Math.random() * 16;
+    }
+
+    if (this.plan === 'dashIn') {
+      // Two quick taps: intent.dash on the second, then keep walking in.
+      if (this.dashQueued === 0) { it[toward] = true; this.dashQueued = 1; this.planT = 8; }
+      else if (this.dashQueued === 1) { it.dash = toward === 'right' ? 1 : -1; this.dashQueued = 0; this.dashCooldown = 150; this.plan = 'approach'; }
+      return it;
+    }
+    if (this.plan === 'approach') { it[toward] = true; return it; }
+    if (this.plan === 'hop') { it.jumpEdge = true; it[toward] = true; this.plan = 'strike'; return it; }
+    if (this.plan === 'strike' || this.plan === 'strikeHeavy') {
+      if (dist <= myReach + 16) {
+        if (!me.grounded) it.light = true;
+        else if (this.plan === 'strikeHeavy') it.heavy = true;
+        else it.light = true;
+        this.plan = 'approach';
+        this.planT = 12;
+      } else {
+        it[toward] = true;
+      }
+      return it;
+    }
+    return it;
   }
-  if (ai.plan === 'poke') {
-    if (dist > 150) { out.move = 1; out.forward = true; }
-    else if (ai.think <= 0) { out.light = true; ai.think = 26 + Math.random() * 20; }
-  }
-  if (ai.plan === 'heavy') {
-    if (dist > 150) { out.move = 1; out.forward = true; }
-    else if (ai.think <= 0) { out.heavy = true; ai.think = 45 + Math.random() * 25; }
-  }
-  if (ai.plan === 'block') {
-    out.back = true; out.blocking = true; out.move = -1;
-    if (ai.think <= 0 && Math.random() < 0.3) { out.light = true; ai.think = 30; }
-  }
-  // Special the moment the meter is full and the foe is in front.
-  if (self.meter >= 100 && dist < 700 && ai.think <= 0) {
-    out.special = true; ai.think = 60;
-  }
-  // Occasional crouch poke.
-  if (ai.plan === 'poke' && Math.random() < 0.02) out.crouch = true;
-  return out;
 }

@@ -1,102 +1,125 @@
-// Combat resolution: range checks, blocking, projectiles, hitstop,
-// screen shake, sparks. Pure logic — render.js draws the effects.
+// Hit resolution and fight effects: attack boxes against body boxes,
+// blocks and chip damage, projectiles, hit sparks, hitstop and screen shake.
 
-import { VIEW } from './config.js';
-
-export function makeCombat() {
-  return {
-    projectiles: [],
-    sparks: [],       // {x, y, t, life, big, block}
-    hitstop: 0,       // frames of freeze remaining
-    shake: 0,         // px of screen shake
-    shakeT: 0,
-    floats: [],       // damage numbers {x, y, text, t, color}
-  };
-}
-
-function overlapX(a, b, range) {
-  // Distance from the attacker's centre to the defender's near edge.
-  const dir = a.facing;
-  const front = dir === 1 ? b.x - b.width / 2 : b.x + b.width / 2;
-  const dist = dir === 1 ? front - a.x : a.x - front;
-  return dist <= range && dist >= -40;
-}
-
-export function resolveMelee(c, attacker, defender) {
-  const act = attacker.activeMove;
-  if (!act || act.hasHit) return;
-  const move = act.move;
-  // Specials are projectile-only: their melee window must not double-hit.
-  if (move.projectile) return;
-  const verticalOk = Math.abs(attacker.y - defender.y) < 260;
-  if (!verticalOk) return;
-  if (!overlapX(attacker, defender, move.range)) return;
-  act.hasHit = true;
-
-  const blocked = defender.blocking && !defender.airborne;
-  const res = defender.takeHit(move, act.kind, attacker, blocked);
-  if (!res) return;
-  const hx = defender.x - defender.facing * (defender.width / 2 + 6);
-  const hy = defender.y - defender.height * 0.55;
-  spawnSpark(c, hx, hy, move.damage >= 10, blocked);
-  if (!blocked) {
-    c.floats.push({ x: hx, y: hy - 30, text: String(move.damage), t: 0, color: '#ffd23e' });
-    c.hitstop = move.hitstop;
-    c.shake = move.damage >= 10 ? 9 : 4;
-    c.shakeT = 8;
-  } else {
-    c.floats.push({ x: hx, y: hy - 30, text: 'BLOCK', t: 0, color: '#4db8ff' });
-    c.hitstop = 2;
-    c.shake = 2; c.shakeT = 4;
+export class Effects {
+  constructor() {
+    this.particles = [];
+    this.projectiles = [];
+    this.hitstop = 0;
+    this.shake = 0;
   }
-}
 
-export function spawnProjectile(c, owner) {
-  c.projectiles.push({
-    x: owner.x + owner.facing * (owner.width / 2 + 20),
-    y: owner.y - owner.height * 0.55,
-    vx: owner.facing * owner.moves.special.projSpeed,
-    owner, t: 0, big: true,
-  });
-}
+  reset() {
+    this.particles = [];
+    this.projectiles = [];
+    this.hitstop = 0;
+    this.shake = 0;
+  }
 
-export function updateProjectiles(c, p1, p2, dt) {
-  for (const p of c.projectiles) {
-    p.t += dt;
-    p.x += p.vx;
-    const foe = p.owner === p1 ? p2 : p1;
-    const hit = Math.abs(p.x - foe.x) < foe.width / 2 + 26 && Math.abs(p.y - (foe.y - foe.height / 2)) < foe.height / 2 + 30;
-    if (hit && foe.state !== 'ko') {
-      const move = p.owner.moves.special;
-      const blocked = foe.blocking && !foe.airborne;
-      const res = foe.takeHit(move, 'special', p.owner, blocked);
-      spawnSpark(c, p.x, p.y, true, blocked);
-      c.hitstop = blocked ? 2 : move.hitstop;
-      c.shake = blocked ? 3 : 10; c.shakeT = 9;
-      p.dead = true;
+  sparks(x, y, color, count, power) {
+    for (let i = 0; i < count; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const sp = (0.3 + Math.random() * 0.7) * power;
+      this.particles.push({
+        x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 1.2,
+        life: 14 + Math.random() * 12, maxLife: 26,
+        size: 3 + Math.random() * 6, color,
+      });
     }
-    if (p.x < -80 || p.x > VIEW.W + 80 || p.t > 240) p.dead = true;
   }
-  c.projectiles = c.projectiles.filter((p) => !p.dead);
+
+  fireProjectile(owner) {
+    const mv = owner.def.moves.special;
+    this.projectiles.push({
+      x: owner.frontX + owner.facing * 12,
+      y: owner.y - owner.def.height * 0.62,
+      vx: owner.facing * mv.projectileSpeed,
+      owner, move: mv, life: 200,
+    });
+  }
+
+  update() {
+    for (const p of this.particles) {
+      p.x += p.vx; p.y += p.vy; p.vy += 0.32; p.life--;
+    }
+    this.particles = this.particles.filter((p) => p.life > 0);
+    if (this.shake > 0) this.shake *= 0.82;
+    if (this.shake < 0.15) this.shake = 0;
+  }
 }
 
-export function spawnSpark(c, x, y, big, block) {
-  c.sparks.push({ x, y, t: 0, life: big ? 16 : 10, big, block });
+function boxesOverlap(a, b) {
+  return a.x0 < b.x1 && a.x1 > b.x0 && a.y0 < b.y1 && a.y1 > b.y0;
 }
 
-export function updateEffects(c, dt) {
-  if (c.hitstop > 0) c.hitstop -= dt;
-  if (c.shakeT > 0) { c.shakeT -= dt; if (c.shakeT <= 0) c.shake = 0; }
-  for (const s of c.sparks) s.t += dt;
-  c.sparks = c.sparks.filter((s) => s.t < s.life);
-  for (const f of c.floats) { f.t += dt; f.y -= 0.9; }
-  c.floats = c.floats.filter((f) => f.t < 40);
+// Resolve one fighter's attack against the other. Returns an event string
+// ('hit' | 'block' | 'specialHit' | 'specialBlock') or null.
+export function resolveAttack(attacker, defender, fx) {
+  if (defender.state === 'ko') return null;
+
+  // Projectile specials travel on their own timeline.
+  if (attacker.state === 'attack' && attacker.attack && attacker.attack.key === 'special') {
+    const mv = attacker.attack.move;
+    if (!attacker.attack.fired && attacker.attack.t === mv.startup) {
+      attacker.attack.fired = true;
+      fx.fireProjectile(attacker);
+      return 'specialCast';
+    }
+  }
+
+  const box = attacker.attackBox();
+  if (!box || attacker.attack.hasHit) return null;
+  if (!boxesOverlap(box, defender.bodyBox())) return null;
+
+  attacker.attack.hasHit = true;
+  const blocked = !!defender.blocking && defender.grounded;
+  const hitX = defender.x - defender.facing * (defender.def.width / 2);
+  const hitY = defender.y - defender.def.height * 0.62;
+  finishHit(attacker, defender, box.move, blocked, fx, hitX, hitY);
+  return blocked ? 'block' : 'hit';
 }
 
-export function shakeOffset(c) {
-  if (c.shake <= 0) return { x: 0, y: 0 };
-  return {
-    x: (Math.random() - 0.5) * c.shake,
-    y: (Math.random() - 0.5) * c.shake * 0.6,
-  };
+// Projectiles are tested separately so they can fly past a spent attack.
+export function resolveProjectiles(fx, fighters) {
+  const events = [];
+  for (const pr of fx.projectiles) {
+    pr.x += pr.vx;
+    pr.life--;
+    const target = fighters.find((f) => f !== pr.owner);
+    if (target && target.state !== 'ko') {
+      const b = target.bodyBox();
+      if (pr.x > b.x0 - 8 && pr.x < b.x1 + 8 && pr.y > b.y0 && pr.y < b.y1) {
+        const blocked = !!target.blocking && target.grounded;
+        finishHit(pr.owner, target, pr.move, blocked, fx, pr.x, pr.y);
+        events.push(blocked ? 'specialBlock' : 'specialHit');
+        pr.life = 0;
+      }
+    }
+    // Opposing projectiles cancel in a flash.
+    for (const other of fx.projectiles) {
+      if (other !== pr && other.life > 0 && Math.abs(other.x - pr.x) < 16) {
+        fx.sparks(pr.x, pr.y, '#ffffff', 12, 6);
+        pr.life = 0; other.life = 0;
+      }
+    }
+  }
+  fx.projectiles = fx.projectiles.filter((p) => p.life > 0 && p.x > -40 && p.x < 1320);
+  return events;
+}
+
+function finishHit(attacker, defender, move, blocked, fx, hitX, hitY) {
+  defender.takeHit(move, attacker.facing, blocked);
+  attacker.meter = Math.min(100, attacker.meter + move.meter);
+  defender.meter = Math.min(100, defender.meter + (blocked ? 3 : 6));
+  fx.hitstop = blocked ? 3 : move.hitstop;
+  fx.shake = blocked ? 3 : (move.damage >= 13 ? 11 : move.damage >= 10 ? 8 : 5);
+  if (blocked) {
+    fx.sparks(hitX, hitY, '#57b6ff', 12, 7);
+  } else if (move.damage >= 15) {
+    fx.sparks(hitX, hitY, '#ffb347', 24, 11);
+    fx.sparks(hitX, hitY, '#ff7d1c', 14, 8);
+  } else {
+    fx.sparks(hitX, hitY, '#ffb347', 16, 8);
+    fx.sparks(hitX, hitY, '#ffe9a8', 8, 6);
+  }
 }

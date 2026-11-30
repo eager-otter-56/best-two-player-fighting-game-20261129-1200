@@ -1,206 +1,192 @@
-// HUD: health bars with ghost/chip damage, names, round pips, timer,
-// meter bars, round banners, K.O. and winner screens.
+// Heads-up display and screens: health bars with the delayed ghost bar,
+// special meters, timer, round pips, ROUND / FIGHT / K.O. banners, the
+// title screen with clickable mode buttons, and the match winner screen.
 
-import { VIEW, COLOURS as C, ROUNDS_TO_WIN } from './config.js';
+import { VIEW, ROUND } from './config.js';
+
+export const BTN_VERSUS = { x: 340, y: 402, w: 280, h: 74, label: '2P VERSUS', sub: 'two players, one keyboard' };
+export const BTN_CPU = { x: 660, y: 402, w: 280, h: 74, label: 'VS CPU', sub: 'fight SABLE, the AI fencer' };
+export const BTN_REMATCH = { x: 400, y: 520, w: 220, h: 64, label: 'REMATCH' };
+export const BTN_TITLE = { x: 660, y: 520, w: 220, h: 64, label: 'TITLE' };
+
+export function pointIn(btn, x, y) {
+  return x >= btn.x && x <= btn.x + btn.w && y >= btn.y && y <= btn.y + btn.h;
+}
 
 function bar(ctx, x, y, w, h, frac, ghostFrac, color, flip) {
-  ctx.fillStyle = 'rgba(0,0,0,0.55)';
-  ctx.fillRect(x - 3, y - 3, w + 6, h + 6);
-  ctx.fillStyle = '#241d45';
+  ctx.fillStyle = '#3d0f16';
   ctx.fillRect(x, y, w, h);
-  // Ghost (white) shows recent damage draining away.
   const gw = w * Math.max(0, Math.min(1, ghostFrac));
-  const bw = w * Math.max(0, Math.min(1, frac));
-  ctx.fillStyle = 'rgba(255,255,255,0.85)';
-  if (flip) ctx.fillRect(x + w - gw, y, gw, h);
-  else ctx.fillRect(x, y, gw, h);
+  const hw = w * Math.max(0, Math.min(1, frac));
+  ctx.fillStyle = '#f4f1e6';
+  ctx.fillRect(flip ? x + w - gw : x, y, gw, h);
   ctx.fillStyle = color;
-  if (flip) ctx.fillRect(x + w - bw, y, bw, h);
-  else ctx.fillRect(x, y, bw, h);
-  ctx.strokeStyle = '#f4f1ff';
-  ctx.lineWidth = 2;
+  ctx.fillRect(flip ? x + w - hw : x, y, hw, h);
+  ctx.strokeStyle = '#e8e4da';
+  ctx.lineWidth = 3;
   ctx.strokeRect(x, y, w, h);
 }
 
-function meterBar(ctx, x, y, w, h, frac, color, flip, ready) {
-  ctx.fillStyle = 'rgba(0,0,0,0.55)';
-  ctx.fillRect(x - 2, y - 2, w + 4, h + 4);
-  ctx.fillStyle = '#1c1440';
-  ctx.fillRect(x, y, w, h);
-  const bw = w * Math.max(0, Math.min(1, frac));
-  ctx.fillStyle = ready ? '#ffd23e' : color;
-  if (flip) ctx.fillRect(x + w - bw, y, bw, h);
-  else ctx.fillRect(x, y, bw, h);
-  ctx.strokeStyle = ready ? '#ffd23e' : '#8f86c9';
+export function drawHud(ctx, game) {
+  const { p1, p2 } = game;
+  ctx.textBaseline = 'alphabetic';
+  // Names
+  ctx.fillStyle = '#f4f1e6';
+  ctx.font = 'bold 25px system-ui, sans-serif';
+  ctx.textAlign = 'left';
+  ctx.fillText('P1 · BRINE', 42, 24 + 0);
+  ctx.textAlign = 'right';
+  ctx.fillText('P2 · SABLE', 1238, 24);
+  // Health bars (names sit above via the labels drawn at y=24 baseline trick:
+  // bars start at y=32)
+  bar(ctx, 40, 34, 500, 30, p1.hp / p1.def.hp, p1.ghostHp / p1.def.hp, '#12e0c8', false);
+  bar(ctx, 740, 34, 500, 30, p2.hp / p2.def.hp, p2.ghostHp / p2.def.hp, '#a678ff', true);
+  // Meters
+  meter(ctx, 40, 72, 500, p1, false, game.frame);
+  meter(ctx, 740, 72, 500, p2, true, game.frame);
+  // Timer
+  ctx.fillStyle = 'rgba(8,8,20,0.82)';
+  ctx.fillRect(588, 22, 104, 66);
+  ctx.strokeStyle = '#e8e4da';
+  ctx.lineWidth = 3;
+  ctx.strokeRect(588, 22, 104, 66);
+  ctx.fillStyle = game.timerSeconds <= 10 ? '#ff5d5d' : '#f4f1e6';
+  ctx.font = 'bold 46px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText(String(Math.max(0, Math.ceil(game.timerSeconds))), 640, 72);
+  ctx.font = 'bold 15px system-ui, sans-serif';
+  ctx.fillStyle = '#b9b3d9';
+  ctx.fillText('ROUND ' + game.round, 640, 108);
+  // Round pips beside the timer
+  pips(ctx, 566, 46, p1.roundsWon, '#12e0c8');
+  pips(ctx, 714, 46, p2.roundsWon, '#a678ff');
+}
+
+function meter(ctx, x, y, w, f, flip, frame) {
+  ctx.fillStyle = 'rgba(8,8,20,0.7)';
+  ctx.fillRect(x, y, w, 13);
+  const full = f.meter >= 100;
+  const mw = w * (f.meter / 100);
+  ctx.fillStyle = full ? (Math.sin(frame * 0.3) > 0 ? '#ffd23e' : '#ffef9e') : '#c9a227';
+  ctx.fillRect(flip ? x + w - mw : x, y, mw, 13);
+  ctx.strokeStyle = 'rgba(232,228,218,0.6)';
   ctx.lineWidth = 1.5;
-  ctx.strokeRect(x, y, w, h);
+  ctx.strokeRect(x, y, w, 13);
+  ctx.font = 'bold 12px system-ui, sans-serif';
+  ctx.fillStyle = full ? '#ffd23e' : '#8f89b3';
+  ctx.textAlign = flip ? 'right' : 'left';
+  ctx.fillText(full ? 'SPECIAL READY — ' + (flip ? '/' : 'H') : 'METER', flip ? x + w : x, y + 28);
 }
 
-function pips(ctx, cx, y, won, color) {
-  for (let i = 0; i < ROUNDS_TO_WIN; i++) {
+function pips(ctx, cx, cy, won, color) {
+  for (let i = 0; i < ROUND.winsNeeded; i++) {
     ctx.beginPath();
-    ctx.arc(cx + i * 26 - 13, y, 9, 0, Math.PI * 2);
-    ctx.fillStyle = i < won ? color : 'rgba(255,255,255,0.18)';
-    ctx.fill();
-    ctx.strokeStyle = '#f4f1ff';
+    ctx.arc(cx, cy + i * 22, 8, 0, Math.PI * 2);
+    if (i < won) { ctx.fillStyle = color; ctx.fill(); }
+    ctx.strokeStyle = '#e8e4da';
     ctx.lineWidth = 2;
     ctx.stroke();
   }
 }
 
-export function drawHud(ctx, g) {
-  const { W } = VIEW;
-  const p1 = g.p1, p2 = g.p2;
-  const bw = 470, bh = 26;
-  const y0 = 22;
-
-  // Top panel.
-  ctx.fillStyle = C.hudBg;
-  ctx.fillRect(0, 0, W, 108);
-
-  // P1 (left) health + name + meter.
-  ctx.textAlign = 'left';
-  ctx.font = '900 26px Arial, sans-serif';
-  ctx.fillStyle = C.text;
-  ctx.fillText('P1 · BRINE', 40, y0 + 24);
-  bar(ctx, 40, y0 + 34, bw, bh, p1.hp / 100, p1.displayHp / 100, C.brineBar, false);
-  meterBar(ctx, 40, y0 + 68, bw, 12, p1.meter / 100, C.brineBar, false, p1.meter >= 100);
-  ctx.font = '700 15px Arial, sans-serif';
-  ctx.fillStyle = p1.meter >= 100 ? '#ffd23e' : C.muted;
-  ctx.fillText(p1.meter >= 100 ? '★ SPECIAL READY — press H ★' : 'METER', 40, y0 + 100);
-  pips(ctx, 40 + bw + 34, y0 + 46, p1.roundsWon, C.brineBar);
-
-  // P2 (right) health + name + meter.
-  ctx.textAlign = 'right';
-  ctx.font = '900 26px Arial, sans-serif';
-  ctx.fillStyle = C.text;
-  ctx.fillText('P2 · SABLE', W - 40, y0 + 24);
-  bar(ctx, W - 40 - bw, y0 + 34, bw, bh, p2.hp / 100, p2.displayHp / 100, C.sableBar, true);
-  meterBar(ctx, W - 40 - bw, y0 + 68, bw, 12, p2.meter / 100, C.sableBar, true, p2.meter >= 100);
-  ctx.font = '700 15px Arial, sans-serif';
-  ctx.fillStyle = p2.meter >= 100 ? '#ffd23e' : C.muted;
-  ctx.fillText(p2.meter >= 100 ? '★ SPECIAL READY — press / ★' : 'METER', W - 40, y0 + 100);
-  pips(ctx, W - 40 - bw - 34, y0 + 46, p2.roundsWon, C.sableBar);
-
-  // Timer in the middle.
+export function drawBanner(ctx, game) {
   ctx.textAlign = 'center';
-  ctx.font = '900 52px Arial, sans-serif';
-  ctx.fillStyle = g.timeLeft <= 10 ? '#ff5a4d' : C.text;
-  ctx.fillText(String(Math.max(0, Math.ceil(g.timeLeft))), W / 2, y0 + 56);
-  ctx.font = '700 15px Arial, sans-serif';
-  ctx.fillStyle = C.muted;
-  ctx.fillText(`ROUND ${g.round}`, W / 2, y0 + 84);
+  if (game.phase === 'intro') {
+    if (game.phaseT < ROUND.introRoundFrames) {
+      bigText(ctx, 'ROUND ' + game.round, 118, '#f4f1e6', 300);
+      smallText(ctx, 'Get ready...', 356);
+    } else {
+      bigText(ctx, 'FIGHT!', 118, '#ffd23e', 300);
+    }
+  } else if (game.phase === 'ko') {
+    const grow = 1 + Math.min(0.25, game.phaseT * 0.006);
+    bigText(ctx, 'K.O.!', 150 * grow, '#ff7d1c', 290);
+    if (game.koByTimeout) smallText(ctx, 'TIME UP — decision', 380);
+  } else if (game.phase === 'roundEnd') {
+    bigText(ctx, game.roundWinner.def.name + ' TAKES THE ROUND', 54, '#f4f1e6', 320);
+  }
 }
 
-export function drawBanner(ctx, text, sub, color) {
-  const { W, H } = VIEW;
-  ctx.save();
-  ctx.textAlign = 'center';
-  // Backing slab so the banner reads at judge size.
-  ctx.fillStyle = 'rgba(8,6,26,0.76)';
-  ctx.fillRect(0, H / 2 - 118, W, 190);
-  ctx.strokeStyle = color;
-  ctx.lineWidth = 4;
-  ctx.beginPath(); ctx.moveTo(0, H / 2 - 118); ctx.lineTo(W, H / 2 - 118); ctx.stroke();
-  ctx.beginPath(); ctx.moveTo(0, H / 2 + 72); ctx.lineTo(W, H / 2 + 72); ctx.stroke();
-  ctx.font = '900 110px Arial, sans-serif';
+function bigText(ctx, text, size, color, y) {
+  ctx.font = `900 ${size}px system-ui, sans-serif`;
+  ctx.lineWidth = size / 9;
+  ctx.strokeStyle = 'rgba(5,5,16,0.9)';
+  ctx.strokeText(text, VIEW.w / 2, y);
   ctx.fillStyle = color;
-  ctx.shadowColor = color;
-  ctx.shadowBlur = 26;
-  ctx.fillText(text, W / 2, H / 2 + 18);
-  ctx.shadowBlur = 0;
-  if (sub) {
-    ctx.font = '700 30px Arial, sans-serif';
-    ctx.fillStyle = C.text;
-    ctx.fillText(sub, W / 2, H / 2 + 62);
-  }
-  ctx.restore();
+  ctx.fillText(text, VIEW.w / 2, y);
 }
 
-export function drawTitle(ctx, g, t) {
-  const { W, H } = VIEW;
-  // Dim the stage behind the title panel.
-  ctx.fillStyle = 'rgba(6,4,20,0.55)';
-  ctx.fillRect(0, 0, W, H);
-  ctx.textAlign = 'center';
-
-  ctx.font = '900 96px Arial, sans-serif';
-  ctx.fillStyle = '#ffd23e';
-  ctx.shadowColor = '#ff7a1a';
-  ctx.shadowBlur = 30;
-  ctx.fillText('TIDE & TAIL', W / 2, 150);
-  ctx.shadowBlur = 0;
-  ctx.font = '900 52px Arial, sans-serif';
-  ctx.fillStyle = C.text;
-  ctx.fillText('— HARBOUR CLASH —', W / 2, 212);
-
-  ctx.font = '700 24px Arial, sans-serif';
-  ctx.fillStyle = C.muted;
-  ctx.fillText('A two-player harbour brawl · Best of 3 rounds · 99 seconds', W / 2, 252);
-
-  // Mode buttons.
-  const bw = 300, bh = 74;
-  const y = 300;
-  const modes = [
-    { id: 'versus', label: '2P VERSUS', sub: 'two players, one keyboard' },
-    { id: 'cpu', label: 'VS CPU', sub: 'fight SABLE, the AI fencer' },
-  ];
-  modes.forEach((m, i) => {
-    const x = W / 2 - bw - 20 + i * (bw + 40);
-    const hover = g.hoverMode === m.id;
-    ctx.fillStyle = hover ? '#ff7a1a' : 'rgba(23,184,166,0.9)';
-    ctx.fillRect(x, y, bw, bh);
-    ctx.strokeStyle = '#fff';
-    ctx.lineWidth = hover ? 4 : 2;
-    ctx.strokeRect(x, y, bw, bh);
-    ctx.fillStyle = '#fff';
-    ctx.font = '900 30px Arial, sans-serif';
-    ctx.fillText(m.label, x + bw / 2, y + 34);
-    ctx.font = '700 16px Arial, sans-serif';
-    ctx.fillText(m.sub, x + bw / 2, y + 58);
-  });
-  g.modeButtons = modes.map((m, i) => ({
-    id: m.id, x: W / 2 - bw - 20 + i * (bw + 40), y, w: bw, h: bh,
-  }));
-
-  ctx.font = '700 22px Arial, sans-serif';
-  ctx.fillStyle = C.text;
-  ctx.fillText('P1 — A/D move · W jump · S crouch/block · F light · G heavy · H special', W / 2, 430);
-  ctx.fillText('P2 — ←/→ move · ↑ jump · ↓ crouch/block · , light · . heavy · / special', W / 2, 462);
-  ctx.fillStyle = C.muted;
-  ctx.font = '700 19px Arial, sans-serif';
-  ctx.fillText('Hold AWAY from your opponent to block · Full meter (gold) unlocks your special', W / 2, 500);
-  const blink = Math.sin(t * 0.08) > 0;
-  if (blink) {
-    ctx.fillStyle = '#ffd23e';
-    ctx.font = '900 26px Arial, sans-serif';
-    ctx.fillText('CLICK A MODE OR PRESS ENTER', W / 2, 556);
-  }
-  ctx.fillStyle = C.muted;
-  ctx.font = '700 16px Arial, sans-serif';
-  ctx.fillText('M mute · Esc title', W / 2, H - 18);
+function smallText(ctx, text, y) {
+  ctx.font = 'bold 30px system-ui, sans-serif';
+  ctx.fillStyle = '#d8d2f0';
+  ctx.fillText(text, VIEW.w / 2, y);
 }
 
-export function drawWinner(ctx, g) {
-  const { W, H } = VIEW;
-  ctx.fillStyle = 'rgba(6,4,20,0.66)';
-  ctx.fillRect(0, 0, W, H);
-  const w = g.winner;
-  const col = w.id === 'brine' ? C.brineOrange : C.sableYellow;
+function drawButton(ctx, btn, mouse, accent) {
+  const hover = pointIn(btn, mouse.x, mouse.y);
+  ctx.fillStyle = hover ? accent : 'rgba(10,12,30,0.88)';
+  ctx.fillRect(btn.x, btn.y, btn.w, btn.h);
+  ctx.strokeStyle = accent;
+  ctx.lineWidth = 3;
+  ctx.strokeRect(btn.x, btn.y, btn.w, btn.h);
+  ctx.fillStyle = hover ? '#0b1030' : '#f4f1e6';
   ctx.textAlign = 'center';
-  ctx.font = '900 100px Arial, sans-serif';
-  ctx.fillStyle = col;
-  ctx.shadowColor = col;
-  ctx.shadowBlur = 28;
-  ctx.fillText(`${w.def.name} WINS!`, W / 2, 210);
-  ctx.shadowBlur = 0;
-  ctx.font = '700 28px Arial, sans-serif';
-  ctx.fillStyle = C.text;
-  ctx.fillText(`${w.def.title} takes the harbour · ${g.p1.roundsWon} – ${g.p2.roundsWon}`, W / 2, 258);
-  ctx.font = '700 24px Arial, sans-serif';
+  ctx.font = 'bold 30px system-ui, sans-serif';
+  ctx.fillText(btn.label, btn.x + btn.w / 2, btn.y + (btn.sub ? 36 : 42));
+  if (btn.sub) {
+    ctx.font = '15px system-ui, sans-serif';
+    ctx.fillStyle = hover ? '#233' : '#b9b3d9';
+    ctx.fillText(btn.sub, btn.x + btn.w / 2, btn.y + 60);
+  }
+}
+
+export function drawTitle(ctx, game) {
+  const grad = ctx.createLinearGradient(0, 0, 0, VIEW.h);
+  grad.addColorStop(0, 'rgba(5,6,20,0.55)');
+  grad.addColorStop(0.6, 'rgba(5,6,20,0.25)');
+  grad.addColorStop(1, 'rgba(5,6,20,0.78)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, VIEW.w, VIEW.h);
+
+  ctx.textAlign = 'center';
+  ctx.font = '900 104px system-ui, sans-serif';
+  ctx.lineWidth = 14;
+  ctx.strokeStyle = 'rgba(5,5,16,0.9)';
+  ctx.strokeText('TIDE & TAIL', 640, 168);
   ctx.fillStyle = '#ffd23e';
-  ctx.fillText('Press R for REMATCH · Esc for TITLE', W / 2, 620);
-  ctx.fillStyle = C.muted;
-  ctx.font = '700 18px Arial, sans-serif';
-  ctx.fillText('Click anywhere for rematch', W / 2, 656);
+  ctx.fillText('TIDE & TAIL', 640, 168);
+  ctx.font = '900 44px system-ui, sans-serif';
+  ctx.fillStyle = '#f4f1e6';
+  ctx.fillText('— HARBOUR CLASH —', 640, 232);
+  ctx.font = '20px system-ui, sans-serif';
+  ctx.fillStyle = '#b9b3d9';
+  ctx.fillText('A two-player harbour brawl · Best of 3 rounds · 99 seconds', 640, 272);
+
+  drawButton(ctx, BTN_VERSUS, game.mouse, '#12e0c8');
+  drawButton(ctx, BTN_CPU, game.mouse, '#a678ff');
+
+  ctx.font = 'bold 21px system-ui, sans-serif';
+  ctx.fillStyle = '#f4f1e6';
+  ctx.fillText('P1 BRINE — A/D move · W jump · S crouch/block · F light · G heavy · H special', 640, 540);
+  ctx.fillText('P2 SABLE — ←/→ move · ↑ jump · ↓ crouch/block · , light · . heavy · / special', 640, 574);
+  ctx.font = '18px system-ui, sans-serif';
+  ctx.fillStyle = '#b9b3d9';
+  ctx.fillText('Double-tap a direction to DASH · Hold AWAY to block · Full gold meter unlocks your special', 640, 612);
+  ctx.fillText('Enter: 2P Versus · 2: VS CPU · R: rematch · Esc: title · M: mute', 640, 756);
+}
+
+export function drawWinner(ctx, game) {
+  ctx.fillStyle = 'rgba(5,6,20,0.66)';
+  ctx.fillRect(0, 0, VIEW.w, VIEW.h);
+  const w = game.matchWinner;
+  ctx.textAlign = 'center';
+  bigText(ctx, w.def.name + ' WINS', 96, w.def.id === 'brine' ? '#12e0c8' : '#a678ff', 300);
+  ctx.font = 'bold 26px system-ui, sans-serif';
+  ctx.fillStyle = '#d8d2f0';
+  ctx.fillText(w.def.epithet + ' rules the harbour tonight', 640, 356);
+  ctx.font = '20px system-ui, sans-serif';
+  ctx.fillStyle = '#b9b3d9';
+  ctx.fillText(`Final rounds — BRINE ${game.p1.roundsWon} : ${game.p2.roundsWon} SABLE`, 640, 398);
+  drawButton(ctx, BTN_REMATCH, game.mouse, '#ffd23e');
+  drawButton(ctx, BTN_TITLE, game.mouse, '#f4f1e6');
 }

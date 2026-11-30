@@ -3,25 +3,30 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>TIDE &amp; TAIL: HARBOUR CLASH — a two-player fighting game</title>
+<title>Tide &amp; Tail: Harbour Clash — a two-player fighting game</title>
 <style>
-  html, body { margin: 0; padding: 0; background: #0a0818; height: 100%; }
-  body { display: flex; align-items: center; justify-content: center; font-family: Arial, sans-serif; }
+  html, body { margin: 0; padding: 0; background: #07081a; color: #d8d2f0;
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
+  body { display: flex; flex-direction: column; align-items: center; min-height: 100vh; }
   #wrap { width: min(1280px, 100vw); }
-  canvas { display: block; width: 100%; height: auto; background: #141232; cursor: pointer; }
-  #help { color: #b9b3e6; font-size: 13px; text-align: center; padding: 8px 12px; line-height: 1.5; }
-  #help b { color: #f4f1ff; }
+  canvas { display: block; width: 100%; height: auto; background: #0b1030;
+    box-shadow: 0 12px 60px rgba(0,0,0,0.6); }
+  footer { padding: 10px 14px 18px; font-size: 14px; line-height: 1.55; text-align: center; }
+  footer b { color: #f4f1e6; }
+  footer .dim { color: #8f89b3; }
 </style>
 </head>
 <body>
 <div id="wrap">
   <canvas id="game" width="1280" height="800"></canvas>
-  <div id="help">
-    <b>P1 BRINE:</b> A/D move · W jump · S crouch/block · F light · G heavy · H special &nbsp;|&nbsp;
-    <b>P2 SABLE:</b> ←/→ move · ↑ jump · ↓ crouch/block · , light · . heavy · / special<br>
-    Hold AWAY from your opponent to block. Full gold meter unlocks your special. Enter: 2P Versus · 2: VS CPU · R: rematch · Esc: title · M: mute
-  </div>
+  <footer>
+    <b>P1 BRINE</b>: A/D move · W jump · S crouch/block · F light · G heavy · H special
+    &nbsp;|&nbsp;
+    <b>P2 SABLE</b>: ←/→ move · ↑ jump · ↓ crouch/block · , light · . heavy · / special<br>
+    <span class="dim">Double-tap a direction to dash. Hold AWAY from your opponent to block.
+    Full gold meter unlocks your special. Enter: 2P Versus · 2: VS CPU · R: rematch · Esc: title · M: mute</span>
+  </footer>
 </div>
-<script type="module" src="./src/main.js"></script>
+<script type="module" src="src/main.js"></script>
 </body>
 </html>

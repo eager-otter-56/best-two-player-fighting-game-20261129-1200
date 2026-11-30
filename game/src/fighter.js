@@ -1,180 +1,220 @@
-// Fighter state machine: idle / walk / crouch / jump / attack / hit / blockstun / ko.
-// One instance per side; the fighter knows its own move table and facing.
+// One fighter's body and state machine: standing, walking, crouching,
+// jumping, dashing, attacking, stunned, blocking, fallen, victorious.
+// Tempo lives here: fast walk speeds, a double-tap dash with afterimages,
+// and attacks that lunge forward so they close distance as they swing.
 
-import { FIGHTERS, MOVES, VIEW, CHIP } from './config.js';
-import { sfx } from './audio.js';
+import { VIEW, TEMPO } from './config.js';
 
 export class Fighter {
-  constructor(id, x, facing) {
-    const def = FIGHTERS[id];
-    this.id = id;
+  constructor(def, x, facing) {
     this.def = def;
-    this.moves = MOVES[id];
-    this.x = x;
-    this.y = VIEW.GROUND_Y; // feet position
-    this.vx = 0;
-    this.vy = 0;
-    this.facing = facing; // +1 faces right, -1 faces left
-    this.hp = def.hp;
-    this.displayHp = def.hp; // ghost/chip bar drains toward hp
-    this.meter = 0;
-    this.state = 'idle'; // idle|walk|crouch|jump|attack|hit|blockstun|ko|win
-    this.stateT = 0;
-    this.attack = null; // {kind, move, t, hasHit}
-    this.blocking = false;
-    this.airborne = false;
-    this.hitFlash = 0;
-    this.walkPhase = 0;
-    this.roundsWon = 0;
-    this.koPose = 0;
+    this.homeX = x;
+    this.reset(x, facing);
   }
-
-  get width() { return this.state === 'crouch' ? this.def.width * 1.15 : this.def.width; }
-  get height() { return this.state === 'crouch' ? this.def.crouchHeight : this.def.height; }
-  get top() { return this.y - this.height; }
-  get cx() { return this.x; }
 
   reset(x, facing) {
-    this.x = x; this.y = VIEW.GROUND_Y; this.vx = 0; this.vy = 0;
-    this.facing = facing; this.hp = this.def.hp; this.displayHp = this.def.hp;
-    this.meter = 0; this.state = 'idle'; this.stateT = 0; this.attack = null;
-    this.blocking = false; this.airborne = false; this.hitFlash = 0; this.koPose = 0;
+    this.x = x;
+    this.y = VIEW.floorY;          // y is the feet line
+    this.vy = 0;
+    this.facing = facing;          // +1 faces right, -1 faces left
+    this.hp = this.def.hp;
+    this.ghostHp = this.def.hp;    // delayed white bar trails behind hp
+    this.ghostDelay = 0;
+    this.meter = 0;
+    this.state = 'idle';           // idle|dash|attack|hit|block|ko|win
+    this.stateT = 0;
+    this.attack = null;            // { key, move, t, hasHit }
+    this.buffered = null;          // attack pressed slightly early, kept briefly
+    this.bufferT = 0;
+    this.dashT = 0;
+    this.dashDir = 0;
+    this.afterimages = [];         // { x, y, facing, ttl }
+    this.flashT = 0;               // white hit-flash frames left
+    this.crouching = false;
+    this.roundsWon = this.roundsWon || 0;
   }
 
-  startAttack(kind) {
-    if (this.state === 'ko' || this.state === 'win') return false;
-    if (this.state === 'attack' || this.state === 'hit' || this.state === 'blockstun') return false;
-    const move = this.moves[kind];
-    if (!move) return false;
-    if (kind === 'special') {
-      if (this.meter < 100) return false;
-      this.meter = 0;
-      sfx.special();
-    } else {
-      sfx.swing();
-    }
-    this.attack = { kind, move, t: 0, hasHit: false };
+  get grounded() { return this.y >= VIEW.floorY; }
+  get busy() { return this.state === 'attack' || this.state === 'hit' || this.state === 'block'; }
+  get top() { return this.y - this.def.height * (this.crouching ? 0.78 : 1); }
+  get frontX() { return this.x + this.facing * (this.def.width / 2); }
+
+  bodyBox() {
+    const h = this.def.height * (this.crouching ? 0.78 : 1);
+    return { x0: this.x - this.def.width / 2, x1: this.x + this.def.width / 2, y0: this.y - h, y1: this.y };
+  }
+
+  // The live hitbox of the current attack, or null outside active frames.
+  attackBox() {
+    if (this.state !== 'attack' || !this.attack) return null;
+    const mv = this.attack.move;
+    if (this.attack.t < mv.startup || this.attack.t >= mv.startup + mv.active) return null;
+    const reach = this.frontX + this.facing * mv.range;
+    const chestY = this.y - this.def.height * 0.62;
+    return {
+      x0: Math.min(this.frontX, reach), x1: Math.max(this.frontX, reach),
+      y0: chestY - this.def.height * 0.3, y1: chestY + this.def.height * 0.3,
+      move: mv, key: this.attack.key,
+    };
+  }
+
+  startAttack(key) {
+    const move = this.def.moves[key];
+    this.attack = { key, move, t: 0, hasHit: false, fired: false };
     this.state = 'attack';
     this.stateT = 0;
+  }
+
+  takeHit(move, fromFacing, blocked) {
+    const dmg = blocked ? move.chip : move.damage;
+    this.hp = Math.max(0, this.hp - dmg);
+    this.ghostDelay = 26;
+    this.flashT = blocked ? 3 : 6;
+    this.state = blocked ? 'block' : 'hit';
+    this.stateT = 0;
+    this.stunFrames = blocked ? 7 : (move.damage >= 10 ? 17 : 12);
+    this.x += fromFacing * move.push * (blocked ? 0.55 : 1);
+    if (this.hp <= 0) { this.state = 'ko'; this.stateT = 0; }
+  }
+
+  // Remember an attack pressed while busy, so inputs come out when meant.
+  noteBuffer(intent) {
+    if (intent.special) { this.buffered = 'special'; this.bufferT = 9; }
+    else if (intent.heavy) { this.buffered = 'heavy'; this.bufferT = 9; }
+    else if (intent.light) { this.buffered = 'light'; this.bufferT = 9; }
+  }
+
+  consumeBuffer() {
+    if (!this.buffered || this.bufferT <= 0) return false;
+    const key = this.buffered;
+    this.buffered = null;
+    this.bufferT = 0;
+    if (key === 'special') {
+      if (this.meter < 100) return false;
+      this.meter = 0;
+    }
+    if (key !== 'special' && !this.grounded) { this.startAttack('air'); return true; }
+    this.startAttack(key);
     return true;
   }
 
-  takeHit(move, kind, attacker, blocked) {
-    if (this.state === 'ko') return null;
-    if (blocked) {
-      const chip = CHIP[kind] ?? 1;
-      this.hp = Math.max(0, this.hp - chip);
-      this.state = 'blockstun';
-      this.stateT = 0;
-      this.attack = null;
-      this.vx = 5 * attacker.facing;
-      sfx.block();
-      return { blocked: true, chip, damage: chip };
-    }
-    this.hp = Math.max(0, this.hp - move.damage);
-    this.meter = Math.max(0, Math.min(100, this.meter + 6));
-    // move.meter is a gain for normal moves; specials carry -100 as their
-    // cost, already paid at cast time — never let it drive meter negative.
-    attacker.meter = Math.min(100, attacker.meter + Math.max(0, move.meter));
-    this.state = 'hit';
-    this.stateT = 0;
-    this.attack = null;
-    this.hitFlash = 6;
-    this.vx = move.push * attacker.facing;
-    if (this.hp <= 0) { this.state = 'ko'; this.koPose = 1; sfx.ko(); }
-    else if (move.damage >= 10) sfx.hitHeavy();
-    else sfx.hitLight();
-    return { blocked: false, damage: move.damage };
-  }
-
-  update(ctrl, foe, dt) {
-    this.stateT += dt;
-    if (this.hitFlash > 0) this.hitFlash -= dt;
-    // Ghost HP bar drains toward real HP.
-    if (this.displayHp > this.hp) this.displayHp = Math.max(this.hp, this.displayHp - 0.25 * dt);
-
-    // Horizontal knockback decays.
-    this.x += this.vx;
-    this.vx *= 0.86;
-    if (Math.abs(this.vx) < 0.2) this.vx = 0;
-
-    // Gravity / jumping.
-    if (this.airborne) {
-      this.vy += this.def.gravity;
-      this.y += this.vy;
-      if (this.y >= VIEW.GROUND_Y) {
-        this.y = VIEW.GROUND_Y; this.vy = 0; this.airborne = false;
-        if (this.state === 'jump') { this.state = 'idle'; this.stateT = 0; }
-      }
-    }
+  update(intent, opponent, fx) {
+    this.stateT++;
+    if (this.bufferT > 0) { this.bufferT--; if (this.bufferT === 0) this.buffered = null; }
+    if (this.flashT > 0) this.flashT--;
+    if (this.ghostDelay > 0) this.ghostDelay--;
+    else if (this.ghostHp > this.hp) this.ghostHp = Math.max(this.hp, this.ghostHp - 0.55);
+    for (const img of this.afterimages) img.ttl--;
+    this.afterimages = this.afterimages.filter((i) => i.ttl > 0);
 
     if (this.state === 'ko' || this.state === 'win') return;
-    if (this.state === 'hit') {
-      if (this.stateT > (this.hp <= 0 ? 9999 : 16)) { this.state = 'idle'; this.stateT = 0; }
-      return;
+
+    // Face the opponent whenever free and grounded.
+    if (!this.busy && this.grounded) {
+      this.facing = opponent.x >= this.x ? 1 : -1;
     }
-    if (this.state === 'blockstun') {
-      if (this.stateT > 10) { this.state = 'idle'; this.stateT = 0; }
-      return;
-    }
-    if (this.state === 'attack' && this.attack) {
-      this.attack.t += dt;
-      const m = this.attack.move;
-      const total = m.startup + m.active + m.recovery;
-      if (this.attack.t >= total) {
-        this.attack = null;
-        this.state = this.airborne ? 'jump' : 'idle';
+
+    // Blocking: hold away from the opponent, or hold down (the block key).
+    const awayHeld = (this.facing === 1 && intent.left) || (this.facing === -1 && intent.right);
+    this.blocking = this.grounded && !this.busy && (awayHeld || intent.down);
+    this.crouching = this.grounded && intent.down && this.state !== 'attack';
+
+    if (this.state === 'hit' || this.state === 'block') {
+      this.noteBuffer(intent);
+      if (this.stateT >= this.stunFrames) {
+        this.state = 'idle';
         this.stateT = 0;
+        this.consumeBuffer();
       }
+      this.applyGravity();
       return;
     }
 
-    // Face the foe.
-    this.facing = foe.x >= this.x ? 1 : -1;
-    this.blocking = !!(ctrl && ctrl.blocking && !this.airborne);
+    if (this.state === 'attack') {
+      const mv = this.attack.move;
+      this.noteBuffer(intent);
+      // Lunge: the swing itself carries the fighter forward.
+      if (this.attack.t < mv.startup + mv.active) {
+        this.x += this.facing * mv.lunge;
+      }
+      this.attack.t++;
+      if (this.attack.t >= mv.startup + mv.active + mv.recovery) {
+        this.attack = null;
+        this.state = 'idle';
+        this.stateT = 0;
+        this.consumeBuffer();
+      }
+      this.applyGravity();
+      this.clampStage(opponent);
+      return;
+    }
 
-    if (!ctrl) return;
-    if (ctrl.jump && !this.airborne && this.state !== 'crouch') {
-      this.airborne = true;
-      this.vy = this.def.jumpVel;
-      this.state = 'jump';
+    // Dash: double-tap, ~3x walk speed, leaves afterimages behind.
+    if (intent.dash !== 0 && this.grounded) {
+      this.state = 'dash';
       this.stateT = 0;
-      sfx.jump();
-      return;
+      this.dashT = TEMPO.dashFrames;
+      this.dashDir = intent.dash;
+      fx.onDash(this);
     }
-    if (this.airborne) {
-      this.state = 'jump';
-      // Air attacks are allowed while jumping (light or heavy = air move).
-      if (ctrl.light || ctrl.heavy) { if (this.startAttack('air')) return; }
+    if (this.state === 'dash') {
+      this.x += this.dashDir * this.def.walk * TEMPO.dashSpeedMult;
+      if (this.stateT % 2 === 0) {
+        this.afterimages.push({ x: this.x, y: this.y, facing: this.facing, ttl: 13 });
+      }
+      this.dashT--;
+      if (this.dashT <= 0) { this.state = 'idle'; this.stateT = 0; }
+      // A dash can be cancelled straight into an attack.
+      if (intent.light) return this.startAttack('light');
+      if (intent.heavy) return this.startAttack('heavy');
+      this.clampStage(opponent);
       return;
     }
 
-    if (ctrl.special) { if (this.startAttack('special')) return; }
-    if (ctrl.heavy) { if (this.startAttack('heavy')) return; }
-    if (ctrl.light) { if (this.startAttack('light')) return; }
+    // Attacks from standing or air.
+    if (intent.special && this.meter >= 100) { this.meter = 0; return this.startAttack('special'); }
+    if (!this.grounded && (intent.light || intent.heavy)) return this.startAttack('air');
+    if (this.grounded && intent.light) return this.startAttack('light');
+    if (this.grounded && intent.heavy) return this.startAttack('heavy');
 
-    if (ctrl.crouch) {
-      this.state = 'crouch';
-      // ctrl.move is facing-relative: +1 = toward the foe.
-      this.x += ctrl.move * this.facing * this.def.walkSpeed * 0.4;
-    } else if (ctrl.move !== 0) {
-      this.state = 'walk';
-      this.walkPhase += dt * 0.32;
-      // ctrl.move is facing-relative: +1 = toward the foe.
-      // Blocking while walking back is slow — you cannot just stroll out
-      // of a heavy's range while holding block.
-      const speedMul = this.blocking ? 0.35 : 1;
-      this.x += ctrl.move * this.facing * this.def.walkSpeed * speedMul;
+    // Movement.
+    if (this.grounded) {
+      if (!intent.down) {
+        if (intent.left) this.x -= this.def.walk;
+        if (intent.right) this.x += this.def.walk;
+      }
+      if (intent.jumpEdge) {
+        this.vy = this.def.jumpVel;
+        this.y += this.vy;
+        fx.onJump(this);
+      }
     } else {
-      this.state = 'idle';
+      if (intent.left) this.x -= this.def.walk * 0.72;
+      if (intent.right) this.x += this.def.walk * 0.72;
+    }
+    this.applyGravity();
+    this.clampStage(opponent);
+  }
+
+  applyGravity() {
+    if (!this.grounded || this.vy < 0) {
+      this.vy += this.def.gravity;
+      this.y += this.vy;
+      if (this.y >= VIEW.floorY) { this.y = VIEW.floorY; this.vy = 0; }
     }
   }
 
-  // Attack is in its active window right now.
-  get activeMove() {
-    if (this.state !== 'attack' || !this.attack) return null;
-    const a = this.attack;
-    if (a.t >= a.move.startup && a.t < a.move.startup + a.move.active) return a;
-    return null;
+  clampStage(opponent) {
+    const half = this.def.width / 2;
+    this.x = Math.max(half + 6, Math.min(VIEW.w - half - 6, this.x));
+    // Bodies cannot pass through each other while both are grounded.
+    if (opponent && this.grounded && opponent.grounded && opponent.state !== 'ko') {
+      const minGap = (this.def.width + opponent.def.width) / 2 - 6;
+      const dx = this.x - opponent.x;
+      if (Math.abs(dx) < minGap) {
+        this.x = opponent.x + Math.sign(dx || this.facing) * minGap;
+        this.x = Math.max(half + 6, Math.min(VIEW.w - half - 6, this.x));
+      }
+    }
   }
 }
