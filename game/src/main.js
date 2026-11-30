@@ -1,243 +1,258 @@
-// main.js — boot + game loop + state machine (title / intro / fight / roundEnd / matchEnd).
-// One job: run the match. All drawing lives in render.js/hud.js, all hits in combat.js.
+// TIDE & TAIL: HARBOUR CLASH — boot, game loop, state machine.
+// Phases: title → intro (ROUND 1 / FIGHT) → fight → roundEnd → matchEnd.
+// ?shot=title|clash|special|ko freezes a posed scene for screenshots.
 
-import { CANVAS_W, CANVAS_H, GROUND_Y, ROUND_TIME, ROUNDS_TO_WIN, FIGHTERS } from './config.js';
-import { initInput, fighterInput, confirmPressed, rematchPressed, titlePressed, mouseClick, mousePos, endFrame } from './input.js';
-import { createFighter, stepFighter, startAttack, canAct } from './fighter.js';
-import { createCombat, resolveHit, stepCombat, separate } from './combat.js';
-import { drawStage, drawFighter, drawAttackArc, drawSparks } from './render.js';
-import { createHudState, drawHud, drawTitle, drawMatchEnd, showBanner } from './hud.js';
-import { initAudio, playSwing, playHit, playBlock, playJump, playSpecial, playRound, playFight, playKO, playWin } from './audio.js';
-import { createAI, aiInput, applyInput } from './ai.js';
-import { setupShot } from './shots.js';
+import { VIEW, CONTROLS, ROUND_TIME, ROUNDS_TO_WIN, HITSTOP_HEAVY_MS } from './config.js';
+import { Fighter } from './fighter.js';
+import { makeCombat, resolveMelee, spawnProjectile, updateProjectiles, updateEffects, shakeOffset } from './combat.js';
+import { drawStage, drawFighter, drawProjectiles, drawSparks, drawFloats } from './render.js';
+import { drawHud, drawBanner, drawTitle, drawWinner } from './hud.js';
+import { initInput, readPlayerControls, wasPressed, mouseState, mouseClicked, endFrame } from './input.js';
+import { sfx, unlockAudio, toggleMute } from './audio.js';
+import { makeAi, aiControls } from './ai.js';
+import { applyShot } from './shots.js';
 
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
+canvas.width = VIEW.W;
+canvas.height = VIEW.H;
+initInput(canvas);
 
-const G = {
-  phase: 'title', // title | intro | fight | roundEnd | matchEnd
-  mode: 'versus', // versus | cpu
+const params = new URLSearchParams(location.search);
+const shotName = params.get('shot');
+
+const g = {
+  p1: new Fighter('brine', 430, 1),
+  p2: new Fighter('sable', 850, -1),
+  combat: makeCombat(),
+  phase: 'title',
+  phaseT: 0,
   round: 1,
   timeLeft: ROUND_TIME,
-  timeAcc: 0,
-  p1: createFighter('brine', 470, 1),
-  p2: createFighter('sable', 810, -1),
-  combat: createCombat(),
-  hud: createHudState(),
-  ai: createAI(),
-  introT: 0,
-  roundEndT: 0,
+  timerAcc: 0,
+  mode: 'versus', // versus | cpu
+  ai: makeAi(),
   winner: null,
-  shot: null,
+  banner: null,
+  hoverMode: null,
+  modeButtons: [],
+  shotMode: null,
   t: 0,
 };
 
-function resetMatch(mode) {
-  G.mode = mode;
-  G.round = 1;
-  G.p1 = createFighter('brine', 470, 1);
-  G.p2 = createFighter('sable', 810, -1);
-  G.combat = createCombat();
-  G.hud = createHudState();
-  G.ai = createAI();
-  G.winner = null;
+function startMatch(mode) {
+  g.mode = mode;
+  g.round = 1;
+  g.p1.roundsWon = 0;
+  g.p2.roundsWon = 0;
+  g.winner = null;
   startRound();
 }
 
 function startRound() {
-  G.p1.x = 470; G.p2.x = 810;
-  G.p1.y = GROUND_Y; G.p2.y = GROUND_Y;
-  G.p1.hp = FIGHTERS.brine.hp; G.p2.hp = FIGHTERS.sable.hp;
-  G.p1.meter = 0; G.p2.meter = 0;
-  for (const f of [G.p1, G.p2]) {
-    f.state = 'idle'; f.stateT = 0; f.move = null; f.vx = 0; f.vy = 0;
-    f.onGround = true; f.flash = 0; f.blocking = false;
-  }
-  G.hud.ghost1 = 100; G.hud.ghost2 = 100;
-  G.timeLeft = ROUND_TIME;
-  G.timeAcc = 0;
-  G.phase = 'intro';
-  G.introT = 0;
-  showBanner(G.hud, 'ROUND ' + G.round, '', '#f5f0ff');
-  playRound();
+  g.p1.reset(430, 1);
+  g.p2.reset(850, -1);
+  g.combat = makeCombat();
+  g.timeLeft = ROUND_TIME;
+  g.timerAcc = 0;
+  g.banner = { text: `ROUND ${g.round}`, sub: 'Get ready…', color: '#ffd23e' };
+  g.phase = 'intro';
+  g.phaseT = 0;
+  sfx.round();
 }
 
-function endRound(winner, reason) {
+function endRound(winner) {
   winner.roundsWon += 1;
-  G.phase = 'roundEnd';
-  G.roundEndT = 0;
-  const loser = winner === G.p1 ? G.p2 : G.p1;
-  loser.state = 'ko'; loser.stateT = 0;
-  winner.state = 'win'; winner.stateT = 0;
-  if (reason === 'ko') { showBanner(G.hud, 'K.O.', winner.def.name + ' takes the round', '#ff5d73'); playKO(); }
-  else { showBanner(G.hud, 'TIME UP', winner.def.name + ' takes the round', '#ffb02e'); playKO(); }
-  G.winner = winner;
+  winner.state = 'win';
+  const loser = winner === g.p1 ? g.p2 : g.p1;
+  if (loser.state !== 'ko') { loser.state = 'ko'; loser.koPose = 1; }
+  g.banner = { text: 'K.O.!', sub: `${winner.def.name} takes Round ${g.round}`, color: '#ff5a4d' };
+  g.phase = 'roundEnd';
+  g.phaseT = 0;
+  sfx.ko();
 }
 
-function applyHumanInput(f, foe, inp, isP1) {
-  f.blocking = inp.blocking || (inp.back && f.onGround && f.state !== 'attack');
-  // Buffered attack: a press made during recovery comes out the moment the
-  // fighter can act again (10-frame window), so inputs never feel eaten.
-  if (f.buffer) {
-    f.buffer.frames -= 1;
-    if (canAct(f)) {
-      const kind = f.buffer.kind;
-      f.buffer = null;
-      if (startAttack(f, kind)) { if (kind === 'special') playSpecial(); else playSwing(); }
+function endMatch(winner) {
+  g.winner = winner;
+  g.phase = 'matchEnd';
+  g.phaseT = 0;
+}
+
+function clampFighters() {
+  for (const f of [g.p1, g.p2]) {
+    f.x = Math.max(50, Math.min(VIEW.W - 50, f.x));
+  }
+  // Keep the pair from overlapping: push apart.
+  const minGap = (g.p1.width + g.p2.width) / 2 + 8;
+  const gap = g.p2.x - g.p1.x;
+  if (Math.abs(gap) < minGap && !g.p1.airborne && !g.p2.airborne) {
+    const push = (minGap - Math.abs(gap)) / 2;
+    const dir = gap >= 0 ? 1 : -1;
+    g.p1.x -= push * dir;
+    g.p2.x += push * dir;
+    clampFighters();
+  }
+}
+
+function update(dt) {
+  g.t += dt;
+  g.phaseT += dt;
+
+  if (g.phase === 'title') {
+    // Title face-off: fighters flank the text block at the frame edges.
+    g.p1.x = 210; g.p1.facing = 1; g.p1.state = 'idle';
+    g.p2.x = 1070; g.p2.facing = -1; g.p2.state = 'idle';
+    const m = mouseState();
+    g.hoverMode = null;
+    for (const b of g.modeButtons) {
+      if (m.x >= b.x && m.x <= b.x + b.w && m.y >= b.y && m.y <= b.y + b.h) g.hoverMode = b.id;
+    }
+    if (mouseClicked() && g.hoverMode) {
+      unlockAudio(); sfx.select();
+      startMatch(g.hoverMode);
+    }
+    if (wasPressed('Enter')) {
+      unlockAudio(); sfx.select();
+      startMatch('versus');
+    }
+    if (wasPressed('Digit2')) startMatch('cpu');
+    if (wasPressed('KeyM')) toggleMute();
+    return;
+  }
+
+  if (g.phase === 'intro') {
+    if (g.phaseT > 50) {
+      g.banner = { text: 'FIGHT!', sub: '', color: '#ff7a1a' };
+    }
+    if (g.phaseT > 95) {
+      g.banner = null;
+      g.phase = 'fight';
+      g.phaseT = 0;
+    }
+    return;
+  }
+
+  if (g.phase === 'fight') {
+    // Hitstop freezes both fighters (not the timer).
+    if (g.combat.hitstop > 0) {
+      updateEffects(g.combat, dt);
       return;
     }
-    if (f.buffer.frames <= 0) f.buffer = null;
-  }
-  const want = inp.light ? 'light' : inp.heavy ? 'heavy' : inp.special ? 'special' : null;
-  if (want) {
-    // An attack pressed while busy is buffered (10 frames) instead of eaten.
-    if (canAct(f)) {
-      if (startAttack(f, want)) { if (want === 'special') playSpecial(); else playSwing(); }
-    } else if (want !== 'special' || f.meter >= 100) {
-      f.buffer = { kind: want, frames: 10 };
+    // Timer.
+    g.timerAcc += dt;
+    if (g.timerAcc >= 60) {
+      g.timerAcc -= 60;
+      g.timeLeft -= 1;
+      if (g.timeLeft <= 0) {
+        g.timeLeft = 0;
+        const w = g.p1.hp === g.p2.hp ? (g.p1.x < g.p2.x ? g.p1 : g.p2) : (g.p1.hp > g.p2.hp ? g.p1 : g.p2);
+        const loser = w === g.p1 ? g.p2 : g.p1;
+        loser.hp = 0; loser.displayHp = 0;
+        endRound(w);
+        return;
+      }
     }
-    return;
-  }
-  if (!canAct(f)) return;
-  if (inp.jump && f.onGround) {
-    f.vy = f.def.jumpVel; f.onGround = false; f.state = 'jump'; f.stateT = 0;
-    playJump();
-    return;
-  }
-  if (inp.crouch) { f.state = 'crouch'; return; }
-  if (inp.forward || inp.back) {
-    const dir = inp.forward ? f.facing : -f.facing;
-    f.x += dir * f.def.walkSpeed;
-    f.state = 'walk';
-    return;
-  }
-  if (f.state !== 'jump') f.state = 'idle';
-}
 
-function stepFight() {
-  const { p1, p2, combat } = G;
-  // Face each other.
-  p1.facing = p2.x >= p1.x ? 1 : -1;
-  p2.facing = p1.x >= p2.x ? 1 : -1;
-  // Inputs (frozen during hitstop).
-  if (combat.hitstop <= 0) {
-    applyHumanInput(p1, p2, fighterInput('p1', p1.facing), true);
-    if (G.mode === 'cpu') applyInput(p2, aiInput(G.ai, p2, p1, performance.now()), p1);
-    else applyHumanInput(p2, p1, fighterInput('p2', p2.facing), false);
-    stepFighter(p1, 1);
-    stepFighter(p2, 1);
-    separate(p1, p2);
-    // Hit resolution.
-    const r1 = resolveHit(combat, p1, p2);
-    const r2 = resolveHit(combat, p2, p1);
-    if (r1 === 'hit' || r2 === 'hit') playHit(r1 === 'hit' ? p1.move.damage >= 10 : p2.move.damage >= 10);
-    if (r1 === 'block' || r2 === 'block') playBlock();
-  }
-  stepCombat(combat);
-  // Timer.
-  G.timeAcc += 1 / 60;
-  if (G.timeAcc >= 1) { G.timeAcc -= 1; G.timeLeft -= 1; }
-  // Round end checks.
-  if (p1.hp <= 0 || p2.hp <= 0) {
-    endRound(p1.hp > 0 ? p1 : p2, 'ko');
-  } else if (G.timeLeft <= 0) {
-    endRound(p1.hp >= p2.hp ? p1 : p2, 'time');
-  }
-}
+    const c1 = readPlayerControls(CONTROLS.p1, g.p1.facing, false, null);
+    const aiOut = g.mode === 'cpu' ? aiControls(g.ai, g.p2, g.p1, dt) : null;
+    const c2 = readPlayerControls(CONTROLS.p2, g.p2.facing, g.mode === 'cpu', aiOut);
 
-function step() {
-  G.t += 1;
-  if (G.phase === 'title') {
-    const click = mouseClick();
-    if (click) {
-      const buttons = drawTitleButtonsCache;
-      if (buttons) {
-        for (const b of buttons) {
-          if (click.x >= b.x && click.x <= b.x + b.w && click.y >= b.y && click.y <= b.y + b.h) {
-            initAudio();
-            resetMatch(b.id === 'cpu' ? 'cpu' : 'versus');
-          }
+    g.p1.update(c1, g.p2, dt);
+    g.p2.update(c2, g.p1, dt);
+
+    // Specials fire a projectile at the active window's start.
+    for (const [f, c] of [[g.p1, c1], [g.p2, c2]]) {
+      if (f.state === 'attack' && f.attack && f.attack.kind === 'special' && !f.attack.fired) {
+        if (f.attack.t >= f.attack.move.startup) {
+          f.attack.fired = true;
+          spawnProjectile(g.combat, f);
         }
       }
     }
-    if (confirmPressed()) { initAudio(); resetMatch('versus'); }
-    // Idle fighters sway behind the title.
-    G.p1.animT += 1; G.p2.animT += 1;
-  } else if (G.phase === 'intro') {
-    G.introT += 1;
-    if (G.introT === 55) { showBanner(G.hud, 'FIGHT!', '', '#ffb02e'); playFight(); }
-    if (G.introT >= 85) { G.phase = 'fight'; G.hud.banner = null; }
-  } else if (G.phase === 'fight') {
-    stepFight();
-  } else if (G.phase === 'roundEnd') {
-    G.roundEndT += 1;
-    stepCombat(G.combat);
-    G.p1.animT += 1; G.p2.animT += 1;
-    if (G.roundEndT > 150) {
-      if (G.winner.roundsWon >= ROUNDS_TO_WIN) {
-        G.phase = 'matchEnd';
-        playWin();
-      } else {
-        G.round += 1;
-        startRound();
-      }
-    }
-  } else if (G.phase === 'matchEnd') {
-    if (rematchPressed() || mouseClick()) { initAudio(); resetMatch(G.mode); }
-    if (titlePressed()) { G.phase = 'title'; G.winner = null; }
-  }
-  if (titlePressed() && G.phase !== 'title' && G.phase !== 'matchEnd') {
-    G.phase = 'title'; G.winner = null;
-  }
-  endFrame();
-}
 
-let drawTitleButtonsCache = null;
+    resolveMelee(g.combat, g.p1, g.p2);
+    resolveMelee(g.combat, g.p2, g.p1);
+    updateProjectiles(g.combat, g.p1, g.p2, dt);
+    updateEffects(g.combat, dt);
+    clampFighters();
+
+    if (g.p1.hp <= 0) endRound(g.p2);
+    else if (g.p2.hp <= 0) endRound(g.p1);
+
+    if (wasPressed('KeyM')) toggleMute();
+    if (wasPressed('Escape')) { g.phase = 'title'; g.phaseT = 0; }
+    return;
+  }
+
+  if (g.phase === 'roundEnd') {
+    updateEffects(g.combat, dt);
+    g.p1.koPose += dt * 0.02;
+    g.p2.koPose += dt * 0.02;
+    if (g.phaseT > 170) {
+      const w = g.p1.roundsWon >= ROUNDS_TO_WIN ? g.p1 : g.p2.roundsWon >= ROUNDS_TO_WIN ? g.p2 : null;
+      if (w) endMatch(w);
+      else { g.round += 1; startRound(); }
+    }
+    return;
+  }
+
+  if (g.phase === 'matchEnd') {
+    if (wasPressed('KeyR') || mouseClicked()) {
+      unlockAudio(); sfx.select();
+      startMatch(g.mode);
+    }
+    if (wasPressed('Escape')) { g.phase = 'title'; g.phaseT = 0; }
+    return;
+  }
+}
 
 function render() {
-  const shakeX = G.combat.shake ? (Math.random() - 0.5) * G.combat.shake : 0;
-  const shakeY = G.combat.shake ? (Math.random() - 0.5) * G.combat.shake : 0;
-  ctx.clearRect(0, 0, CANVAS_W, CANVAS_H);
-  drawStage(ctx, G.t, shakeX, shakeY);
+  ctx.clearRect(0, 0, VIEW.W, VIEW.H);
+  const sh = shakeOffset(g.combat);
   ctx.save();
-  ctx.translate(shakeX, shakeY);
-  drawFighter(ctx, G.p1, G.t);
-  drawFighter(ctx, G.p2, G.t);
-  drawAttackArc(ctx, G.p1);
-  drawAttackArc(ctx, G.p2);
-  drawSparks(ctx, G.combat);
-  ctx.restore();
-  if (G.phase === 'title') {
-    drawTitleButtonsCache = drawTitle(ctx, G.t, mousePos());
-  } else if (G.phase === 'matchEnd' && G.winner) {
-    const loser = G.winner === G.p1 ? G.p2 : G.p1;
-    drawMatchEnd(ctx, G.winner, loser.def.name);
+  ctx.translate(sh.x, sh.y);
+  drawStage(ctx, g.t);
+
+  if (g.phase === 'title') {
+    drawFighter(ctx, g.p1, g.t);
+    drawFighter(ctx, g.p2, g.t);
   } else {
-    drawHud(ctx, G.hud, G.p1, G.p2, G.timeLeft, G.round, G.mode);
+    // Draw the farther fighter first so overlaps look right.
+    const order = g.p1.y <= g.p2.y ? [g.p1, g.p2] : [g.p2, g.p1];
+    for (const f of order) drawFighter(ctx, f, g.t);
+    drawProjectiles(ctx, g.combat);
+    drawSparks(ctx, g.combat);
+    drawFloats(ctx, g.combat);
   }
+  ctx.restore();
+
+  if (g.phase === 'title') {
+    drawTitle(ctx, g, g.t);
+    return;
+  }
+  drawHud(ctx, g);
+  if (g.banner && g.banner.text) drawBanner(ctx, g.banner.text, g.banner.sub, g.banner.color);
+  if (g.phase === 'matchEnd' && g.winner) drawWinner(ctx, g);
 }
 
-function loop() {
-  if (!G.shot) step();
+// Shot mode: pose once, render once, stop the loop (deterministic).
+if (shotName) {
+  applyShot(g, shotName);
+  g.t = 12;
   render();
-  requestAnimationFrame(loop);
-}
-
-function boot() {
-  initInput(canvas);
-  const params = new URLSearchParams(window.location.search);
-  const shot = params.get('shot');
-  if (shot) {
-    G.shot = shot;
-    setupShot(shot, G);
-    document.title = 'Tide & Tail — shot: ' + shot;
-    window.__shotReady = true;
+  document.title = `TIDE & TAIL — shot ${shotName}`;
+} else {
+  let last = performance.now();
+  function loop(now) {
+    const dt = Math.min(3, Math.max(0.5, (now - last) / 16.667));
+    last = now;
+    update(dt);
+    render();
+    endFrame();
+    requestAnimationFrame(loop);
   }
-  // Debug/testing handle (also lets automated play-tests drive the game).
-  window.TT = G;
-  window.TTAPI = { resetMatch, startRound, applyHumanInput, startAttack };
-  canvas.addEventListener('pointerdown', initAudio, { once: true });
   requestAnimationFrame(loop);
 }
 
-boot();
+// Expose a tiny debug handle for play-testing.
+window.__game = g;

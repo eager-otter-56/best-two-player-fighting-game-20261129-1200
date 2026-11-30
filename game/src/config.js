@@ -1,83 +1,90 @@
-// config.js — balance table, colours, controls for Tide & Tail: Harbour Clash.
-// One job: every tunable number lives here, so balance changes never touch logic.
+// TIDE & TAIL: HARBOUR CLASH — balance table, colours, controls.
+// All numbers tuned so BRINE (short reach, heavy, slow) and SABLE
+// (long reach, light, fast) feel genuinely different in play.
 
-export const CANVAS_W = 1280;
-export const CANVAS_H = 800;
-export const GROUND_Y = 648;
-export const ROUND_TIME = 99;
-export const ROUNDS_TO_WIN = 2;
+export const VIEW = { W: 1280, H: 800, GROUND_Y: 668 };
 
 export const COLOURS = {
-  skyTop: '#141a3d',
-  skyMid: '#232a5e',
-  skyLow: '#3a2f5e',
-  sea: '#1b2347',
-  dock: '#2a2140',
-  floor: '#241d33',
-  floorLine: '#4a3f6b',
-  crane: '#1c1430',
-  craneLight: '#ff9d2e',
-  lantern: ['#ff5d73', '#ffb02e', '#7df9ff', '#c77dff'],
-  brineBody: '#0f8a8a',
-  brineTrim: '#ff7a1a',
-  brineSkin: '#e8b48a',
-  sableBody: '#6d28d9',
-  sableTrim: '#e8ff2e',
-  sableSkin: '#d9c7f5',
-  sparkHit: '#ffb02e',
-  sparkBlock: '#57b6ff',
-  hudRed: '#e5484d',
-  hudGhost: '#f5f5f5',
-  hudMeter: '#ffb02e',
-  hudMeterFull: '#ffe14d',
-  text: '#f5f0ff',
-  textDim: '#b9b3d6',
+  skyTop: '#141232',
+  skyMid: '#1d1a4a',
+  skyLow: '#2c2358',
+  sea: '#0e1a33',
+  dock: '#241f3a',
+  dockEdge: '#3a3160',
+  crane: '#191536',
+  craneLight: '#2c2560',
+  lantern: '#ffb347',
+  lanternGlow: 'rgba(255,179,71,0.55)',
+  containerA: '#7a2e3d',
+  containerB: '#2e5d6b',
+  containerC: '#6b5a2e',
+  brineTeal: '#17b8a6',
+  brineDark: '#0e7d72',
+  brineOrange: '#ff7a1a',
+  brineSkin: '#f2c79b',
+  sableViolet: '#8a5cff',
+  sableDark: '#5a34c9',
+  sableYellow: '#ffe14d',
+  sableSkin: '#e8d5ff',
+  spark: '#ff9a1f',
+  sparkCore: '#fff3c4',
+  blockBlue: '#4db8ff',
+  hitFlash: '#ffffff',
+  hudBg: 'rgba(8,8,24,0.72)',
+  hudBar: '#2a2350',
+  brineBar: '#17d8c2',
+  sableBar: '#a678ff',
+  ghostBar: '#ffffff',
+  chipBar: '#ffd23e',
+  text: '#f4f1ff',
+  muted: '#b9b3e6',
 };
 
-export const CONTROLS = {
-  p1: {
-    left: 'KeyA', right: 'KeyD', jump: 'KeyW', crouch: 'KeyS',
-    light: 'KeyF', heavy: 'KeyG', special: 'KeyH',
-    label: 'P1 — A/D move · W jump · S crouch/block · F light · G heavy · H special',
-  },
-  p2: {
-    left: 'ArrowLeft', right: 'ArrowRight', jump: 'ArrowUp', crouch: 'ArrowDown',
-    light: 'Comma', heavy: 'Period', special: 'Slash',
-    label: 'P2 — ←/→ move · ↑ jump · ↓ crouch/block · , light · . heavy · / special',
-  },
-  confirm: 'Enter', rematch: 'KeyR', title: 'Escape',
-};
-
-// Per-move balance. range = px from fighter centre, startup/active/recovery in frames (60fps).
+// Frames are 60fps ticks. Damage in HP (100 HP per round).
 export const MOVES = {
   brine: {
-    light:  { name: 'Dockhand Jab',  damage: 6,  range: 78,  startup: 6,  active: 4, recovery: 10, knockback: 4,  hitstop: 50,  meter: 9 },
-    heavy:  { name: 'Crane Hook',    damage: 14, range: 102, startup: 16, active: 5, recovery: 22, knockback: 12, hitstop: 90,  meter: 16 },
-    special:{ name: 'Harbour Dash',  damage: 12, range: 240, startup: 10, active: 14, recovery: 18, knockback: 14, hitstop: 85,  meter: -100, dash: 16 },
-    air:    { name: 'Drop Anchor',   damage: 8,  range: 80,  startup: 7,  active: 6, recovery: 12, knockback: 7,  hitstop: 60,  meter: 10 },
+    light:  { name: 'Dockhand Jab',  range: 108, damage: 5,  startup: 5,  active: 4, recovery: 11, hitstop: 3,  push: 6,  meter: 7 },
+    heavy:  { name: 'Crane Hook',    range: 148, damage: 13, startup: 16, active: 5, recovery: 27, hitstop: 6,  push: 16, meter: 12 },
+    air:    { name: 'Drop Anchor',   range: 120, damage: 9,  startup: 6,  active: 6, recovery: 14, hitstop: 5,  push: 10, meter: 9 },
+    special:{ name: 'Harbour Chain', range: 999, damage: 16, startup: 14, active: 8, recovery: 30, hitstop: 7,  push: 22, meter: -100, projectile: true, projSpeed: 9 },
   },
   sable: {
-    light:  { name: 'Tail Flick',    damage: 4,  range: 118, startup: 5,  active: 4, recovery: 7,  knockback: 3,  hitstop: 40,  meter: 8 },
-    heavy:  { name: 'Lantern Slash', damage: 9,  range: 138, startup: 12, active: 5, recovery: 16, knockback: 8,  hitstop: 70,  meter: 13 },
-    special:{ name: 'Moon Pounce',   damage: 11, range: 260, startup: 12, active: 12, recovery: 16, knockback: 12, hitstop: 80,  meter: -100, leap: -13 },
-    air:    { name: 'Cat Dive',      damage: 6,  range: 96,  startup: 6,  active: 6, recovery: 10, knockback: 6,  hitstop: 55,  meter: 9 },
+    light:  { name: 'Tail Flick',    range: 132, damage: 4,  startup: 4,  active: 4, recovery: 8,  hitstop: 3,  push: 5,  meter: 7 },
+    heavy:  { name: 'Lantern Slash', range: 168, damage: 10, startup: 12, active: 5, recovery: 20, hitstop: 5,  push: 13, meter: 11 },
+    air:    { name: 'Moon Swipe',    range: 140, damage: 8,  startup: 5,  active: 6, recovery: 12, hitstop: 4,  push: 9,  meter: 9 },
+    special:{ name: 'Lantern Bolt',  range: 999, damage: 15, startup: 12, active: 8, recovery: 26, hitstop: 7,  push: 20, meter: -100, projectile: true, projSpeed: 11 },
   },
 };
 
 export const FIGHTERS = {
   brine: {
-    id: 'brine', name: 'BRINE', title: 'the Crane-Operator',
-    width: 92, height: 168, crouchHeight: 108, walkSpeed: 3.1, jumpVel: -15.5,
-    hp: 100, body: COLOURS.brineBody, trim: COLOURS.brineTrim, skin: COLOURS.brineSkin,
+    id: 'brine', name: 'BRINE', title: 'Harbour Crane-Operator',
+    height: 348, width: 118, crouchHeight: 240,
+    walkSpeed: 3.1, jumpVel: -13.5, gravity: 0.72,
+    hp: 100,
   },
   sable: {
-    id: 'sable', name: 'SABLE', title: 'the Shadow-Cat Fencer',
-    width: 56, height: 208, crouchHeight: 128, walkSpeed: 4.6, jumpVel: -16.5,
-    hp: 100, body: COLOURS.sableBody, trim: COLOURS.sableTrim, skin: COLOURS.sableSkin,
+    id: 'sable', name: 'SABLE', title: 'Shadow-Cat Fencer',
+    height: 398, width: 84, crouchHeight: 250,
+    walkSpeed: 4.6, jumpVel: -15.0, gravity: 0.72,
+    hp: 100,
   },
 };
 
-export const CHIP_RATE = 0.2;   // blocked hits still deal 20% as chip damage
-export const BLOCKSTUN = 10;    // frames of blockstun
-export const HITSTUN_PER_DMG = 1.1;
-export const METER_ON_TAKE = 0.5; // meter gained per point of damage taken
+export const CONTROLS = {
+  p1: {
+    left: 'KeyA', right: 'KeyD', up: 'KeyW', down: 'KeyS',
+    light: 'KeyF', heavy: 'KeyG', special: 'KeyH',
+    labels: { left: 'A', right: 'D', up: 'W', down: 'S', light: 'F', heavy: 'G', special: 'H' },
+  },
+  p2: {
+    left: 'ArrowLeft', right: 'ArrowRight', up: 'ArrowUp', down: 'ArrowDown',
+    light: 'Comma', heavy: 'Period', special: 'Slash',
+    labels: { left: '←', right: '→', up: '↑', down: '↓', light: ',', heavy: '.', special: '/' },
+  },
+};
+
+export const ROUND_TIME = 99;
+export const ROUNDS_TO_WIN = 2;
+export const HITSTOP_HEAVY_MS = 90;
+export const CHIP = { light: 1, heavy: 2, special: 3 };

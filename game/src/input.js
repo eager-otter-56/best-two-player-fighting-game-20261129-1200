@@ -1,16 +1,14 @@
-// input.js — keyboard + mouse input for both players.
-// One job: turn raw DOM events into a clean per-frame input snapshot.
-
-import { CONTROLS } from './config.js';
+// Keyboard + mouse input. Tracks held keys and edge-triggered presses
+// (a press is consumed once per frame by the game loop).
 
 const held = new Set();
-const pressed = new Set(); // keys pressed since last frame (edge-triggered)
-const mouse = { x: 0, y: 0, clicked: false, clickX: 0, clickY: 0 };
+const pressed = new Set();
+let mouse = { x: 0, y: 0, clicked: false, down: false };
 
 export function initInput(canvas) {
   window.addEventListener('keydown', (e) => {
-    if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Slash', 'Comma', 'Period'].includes(e.code)) e.preventDefault();
-    if (!e.repeat) pressed.add(e.code);
+    if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space'].includes(e.code)) e.preventDefault();
+    if (!held.has(e.code)) pressed.add(e.code);
     held.add(e.code);
   });
   window.addEventListener('keyup', (e) => held.delete(e.code));
@@ -20,41 +18,41 @@ export function initInput(canvas) {
     mouse.x = (e.clientX - r.left) * (canvas.width / r.width);
     mouse.y = (e.clientY - r.top) * (canvas.height / r.height);
   });
-  canvas.addEventListener('click', (e) => {
+  canvas.addEventListener('mousedown', (e) => {
     const r = canvas.getBoundingClientRect();
-    mouse.clickX = (e.clientX - r.left) * (canvas.width / r.width);
-    mouse.clickY = (e.clientY - r.top) * (canvas.height / r.height);
+    mouse.x = (e.clientX - r.left) * (canvas.width / r.width);
+    mouse.y = (e.clientY - r.top) * (canvas.height / r.height);
+    mouse.down = true;
     mouse.clicked = true;
   });
+  window.addEventListener('mouseup', () => { mouse.down = false; });
 }
 
-function down(code) { return held.has(code); }
-function hit(code) { return pressed.has(code); }
+export function isHeld(code) { return held.has(code); }
+export function wasPressed(code) { return pressed.has(code); }
+export function consumePress(code) { return pressed.delete(code); }
+export function endFrame() { pressed.clear(); mouse.clicked = false; }
 
-// Snapshot for one fighter: movement is relative to which way they face.
-export function fighterInput(player, facing) {
-  const c = CONTROLS[player];
-  const forward = facing === 1 ? c.right : c.left;
-  const back = facing === 1 ? c.left : c.right;
+export function mouseState() { return mouse; }
+export function mouseClicked() { return mouse.clicked; }
+
+// Per-player control snapshot: movement intent + attack edges.
+export function readPlayerControls(cfg, facing, isCpu, aiOut) {
+  if (isCpu && aiOut) return aiOut;
+  const left = isHeld(cfg.left);
+  const right = isHeld(cfg.right);
+  // Facing: holding AWAY from the opponent blocks.
+  const backHeld = facing === 1 ? left : right;
+  const fwdHeld = facing === 1 ? right : left;
   return {
-    forward: down(forward),
-    back: down(back),
-    jump: hit(c.jump),
-    crouch: down(c.crouch),
-    light: hit(c.light),
-    heavy: hit(c.heavy),
-    special: hit(c.special),
-    blocking: down(back) || (down(c.crouch) && down(back)),
+    move: (fwdHeld ? 1 : 0) - (backHeld ? 1 : 0),
+    forward: fwdHeld,
+    back: backHeld,
+    jump: wasPressed(cfg.up),
+    crouch: isHeld(cfg.down),
+    blocking: backHeld && !fwdHeld,
+    light: wasPressed(cfg.light),
+    heavy: wasPressed(cfg.heavy),
+    special: wasPressed(cfg.special),
   };
 }
-
-export function confirmPressed() { return hit(CONTROLS.confirm) || mouse.clicked; }
-export function rematchPressed() { return hit(CONTROLS.rematch); }
-export function titlePressed() { return hit(CONTROLS.title); }
-export function mouseClick() {
-  if (!mouse.clicked) return null;
-  mouse.clicked = false;
-  return { x: mouse.clickX, y: mouse.clickY };
-}
-export function mousePos() { return { x: mouse.x, y: mouse.y }; }
-export function endFrame() { pressed.clear(); }

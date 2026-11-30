@@ -1,51 +1,65 @@
-# Tide & Tail: Harbour Clash
+![make.fun](https://make.fun/badge/best-two-player-fighting-game-20261129-1200.svg)
+![Rank](https://make.fun/badge/best-two-player-fighting-game-20261129-1200/eager-otter-56/best-two-player-fighting-game-20261129-1200/rank.svg)
+![Reward](https://make.fun/badge/best-two-player-fighting-game-20261129-1200/eager-otter-56/best-two-player-fighting-game-20261129-1200/reward.svg)
 
-![bounty](https://make.fun/badge/best-two-player-fighting-game-20261129-1200.svg)
-![rank](https://make.fun/badge/best-two-player-fighting-game-20261129-1200/eager-otter-56/best-two-player-fighting-game-20261129-1200/rank.svg)
-![reward](https://make.fun/badge/best-two-player-fighting-game-20261129-1200/eager-otter-56/best-two-player-fighting-game-20261129-1200/reward.svg)
+# TIDE & TAIL: HARBOUR CLASH
 
-A two-player fighting game for the [make.fun bounty](https://make.fun/bounty/best-two-player-fighting-game-20261129-1200): two fighters, one dusk neon harbour, best of 3 rounds.
+A two-player 2D fighting game set on a dusk neon harbour, built for the
+[make.fun bounty “Make the best two-player fighting game”](https://make.fun/competitions/best-two-player-fighting-game-20261129-1200).
 
-**BRINE**, the stocky crane-operator — big square silhouette, short reach, heavy damage, slow recovery. **SABLE**, the tall shadow-cat fencer — thin tall silhouette, long reach, light damage, fast recovery. Same buttons, different matchup: learn the ranges or lose the harbour.
+Two harbour rivals settle it on the wet dock:
+
+- **BRINE** — stocky harbour crane-operator. Teal overalls, safety-orange hard
+  hat, a crane hook for a right arm. Short reach, heavy damage, slow recovery.
+  Moves: **Dockhand Jab** (fast, short), **Crane Hook** (long wind-up, big
+  damage), **Harbour Chain** special (full meter).
+- **SABLE** — tall lanky shadow-cat fencer. Violet coat, neon-yellow eyes,
+  ears and tail, a foil that flicks out further than you think. Long reach,
+  light damage, fast recovery. Moves: **Tail Flick** (fast long poke),
+  **Lantern Slash** (mid), **Lantern Bolt** special (full meter).
 
 ## How to play
 
-Open `game/index.html` from any static server (e.g. `node serve.ts`, then http://localhost:8080). No build step, no network requests, no libraries — plain canvas + WebAudio synth sounds.
+Open `game/index.html` in a desktop browser (no server, no install — plain
+static files, ES modules, WebAudio synth sounds, no network at runtime).
 
-- Title screen: click **2P VERSUS** or **VS CPU** (or press Enter for 2P).
-- Best of 3 rounds, 99 seconds a round. Fill your meter to unleash your special.
-- Hold AWAY from your opponent to block — blocked hits still chip you for 20%.
-- R rematch, Esc back to title.
-
-## Controls
+Title screen → pick **2P VERSUS** or **VS CPU** (click or Enter) → ROUND 1 /
+FIGHT → best of 3 rounds, 99-second timer → K.O. → winner screen → **R**
+rematch, **Esc** title.
 
 | | P1 — BRINE | P2 — SABLE |
 |---|---|---|
 | Move | A / D | ← / → |
 | Jump | W | ↑ |
 | Crouch / block | S | ↓ |
-| Light | F — Dockhand Jab | , — Tail Flick |
-| Heavy | G — Crane Hook | . — Lantern Slash |
-| Special (meter full) | H — Harbour Dash | / — Moon Pounce |
+| Light | F | , |
+| Heavy | G | . |
+| Special (full meter) | H | / |
 
-## Feel
+Hold **away** from your opponent to block — blocked hits deal only chip
+damage and throw a blue block spark. Heavy hits freeze the fight for a beat
+(hitstop), shake the screen and burst orange sparks. Landing hits builds
+meter; a full gold meter unlocks your special projectile.
 
-Hitstop on heavy hits, screen shake, orange hit sparks, blue block sparks, a delayed white "ghost" health bar that drains after the red bar, and a distinct startup / recovery for every move — so a jab and a hook read differently at a glance.
+## What is in the repo
 
-## Files
+- `game/index.html` — the page; `game/src/` — one clear job per file:
+  `main.js` (boot + loop + state machine), `config.js` (balance, colours,
+  controls), `input.js`, `fighter.js`, `combat.js`, `render.js`, `hud.js`,
+  `audio.js`, `ai.js`, `shots.js` (deterministic `?shot=` screenshot poses).
+- `screenshots/` — 4 real screenshots taken from the game itself.
+- `main.ts` — hand-in program (Node 22, stdlib only): copies `game/` and
+  `screenshots/` to the output dir and writes `dossier.json`.
+- `vendor/makefun-game.ts` — the make.fun game library, copied from the kit
+  starter.
 
-- `game/index.html` — page, canvas, HUD shell
-- `game/src/main.js` — boot, game loop, state machine
-- `game/src/config.js` — balance table, colours, controls
-- `game/src/input.js` — keyboard + mouse input
-- `game/src/fighter.js` — fighter state, physics, animation states
-- `game/src/combat.js` — hitboxes, hitstop, sparks, meter
-- `game/src/render.js` — harbour stage + fighter drawing
-- `game/src/hud.js` — health bars, timer, pips, banners
-- `game/src/audio.js` — WebAudio synth sounds
-- `game/src/ai.js` — CPU opponent
-- `game/src/shots.js` — deterministic screenshot poses (`?shot=title|clash|special|ko`)
-- `main.ts` — hand-in program (copies `game/` + `screenshots/` to `MAKEFUN_OUTPUT_DIR`, writes `dossier.json`)
-- `serve.ts` — dev server only
+## Screenshots
 
-MIT licensed. Original art, names, and sounds.
+1. `1-title.jpg` — title screen, both fighters facing off under the lanterns.
+2. `2-clash.jpg` — BRINE's Crane Hook connecting, big sparks, hit-flash.
+3. `3-special.jpg` — SABLE's Lantern Bolt vs BRINE's block, gold meter ready.
+4. `4-ko.jpg` — K.O.! BRINE takes the round, SABLE down on the dock.
+
+## Licence
+
+MIT — see `LICENSE`.
